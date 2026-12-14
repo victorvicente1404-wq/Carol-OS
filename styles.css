@@ -46,3 +46,21 @@
 .personality-footnote span{color:#b69bf1;margin-right:7px}
 @media(max-width:800px){.personality-heading{grid-template-columns:1fr;gap:18px}.personality-grid{gap:10px}}
 @media(max-width:560px){.personality-section{padding-top:72px;padding-bottom:75px}.personality-grid{grid-template-columns:1fr}.mood-card{display:grid;grid-template-columns:42% 58%;grid-template-rows:36px 1fr}.mood-top{grid-column:1/3;height:36px}.mood-art{grid-column:1;grid-row:2;height:155px}.mood-copy{grid-column:2;grid-row:2;padding:16px 13px;display:flex;flex-direction:column;justify-content:center}.mood-copy h3{font-size:12px}.mood-copy p{font-size:9px}.mood-cat{font-size:39px}}
+
+
+/* Navegação e movimento: pequenos detalhes que deixam a página mais viva */
+.scroll-progress{position:fixed;z-index:30;top:0;left:0;width:100%;height:2px;background:#ffffff0a;pointer-events:none}
+.scroll-progress span{display:block;width:0;height:100%;background:linear-gradient(90deg,#8d72d2,#decfff);box-shadow:0 0 12px #a78bfa88;will-change:width}
+.nav-links a{position:relative;transition:color .2s}
+.nav-links a:after{content:"";position:absolute;left:0;right:100%;bottom:-8px;height:1px;background:#bda4ff;transition:right .22s}
+.nav-links a:hover:after,.nav-links a[aria-current="location"]:after{right:0}
+.nav-links a[aria-current="location"]{color:#e2d5ff}
+.back-to-top{position:fixed;z-index:15;right:24px;bottom:24px;width:42px;height:42px;border:1px solid #8f79b65c;border-radius:10px;background:#171421eF;color:#dfd1ff;font-size:19px;cursor:pointer;opacity:0;visibility:hidden;transform:translateY(9px);transition:opacity .2s,transform .2s,visibility .2s,border-color .2s;backdrop-filter:blur(12px)}
+.back-to-top.visible{opacity:1;visibility:visible;transform:translateY(0)}
+.back-to-top:hover{border-color:#c5aaff;background:#211a30}
+.js-reveal{opacity:0;transform:translateY(18px);transition:opacity .65s ease,transform .65s cubic-bezier(.2,.7,.2,1)}
+.js-reveal.is-visible{opacity:1;transform:translateY(0)}
+.principles article.js-reveal:nth-child(2),.mood-card.js-reveal:nth-child(2){transition-delay:90ms}
+.principles article.js-reveal:nth-child(3),.mood-card.js-reveal:nth-child(3){transition-delay:180ms}
+@media(max-width:560px){.back-to-top{right:15px;bottom:15px;width:38px;height:38px}}
+@media(prefers-reduced-motion:reduce){.js-reveal{opacity:1;transform:none;transition:none}.back-to-top,.nav-links a,.nav-links a:after{transition:none}}
