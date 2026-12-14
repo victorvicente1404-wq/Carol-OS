@@ -13,11 +13,12 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <div class="scroll-progress" aria-hidden="true"><span></span></div>
   <div class="ambient ambient-one"></div><div class="ambient ambient-two"></div>
   <header class="topbar">
     <a class="brand" href="#home" aria-label="Carol-OS início"><span class="brand-mark">c.</span><span>carol<span class="brand-muted">-os</span></span></a>
     <nav class="nav-links" aria-label="Navegação principal">
-      <a href="#about">O projeto</a><a href="#device">Hardware</a><a href="#flasher">Instalador</a>
+      <a href="#about">O projeto</a><a href="#carol">Carol</a><a href="#device">Hardware</a><a href="#flasher">Instalador</a><a href="#roadmap">Etapas</a>
     </nav>
     <a class="github-link" href="https://github.com/victorvicente1404-wq/Carol-OS" target="_blank" rel="noreferrer"><span>Ver no GitHub</span><span aria-hidden="true">↗</span></a>
     <button class="menu-toggle" aria-label="Abrir menu" aria-expanded="false"><span></span><span></span></button>
@@ -110,9 +111,10 @@
       <p class="flasher-note"><span>ⓘ</span> A identificação do controlador da tela (ILI9341 ou ST7789) será conferida antes da instalação. Se a detecção automática falhar, o instalador pedirá uma confirmação manual.</p>
     </section>
 
-    <section class="roadmap-section"><div class="section-wrap roadmap-grid"><div><div class="section-kicker">04 / PRÓXIMOS PASSOS</div><h2>Uma patinha<br>de cada vez.</h2><p>Sem pressa e sem pular etapas. A Carol vai crescer junto com o projeto.</p></div><div class="roadmap"><div class="roadmap-item done"><span class="roadmap-dot"></span><div><small>FUNDAÇÃO</small><h3>Site e identidade visual</h3><p>A casa online do projeto está no ar.</p></div><em>AGORA</em></div><div class="roadmap-item next"><span class="roadmap-dot"></span><div><small>FASE 02</small><h3>Carol em pixel art</h3><p>Animações quadro a quadro: idle, andar, dormir e brincar.</p></div><em>PRÓXIMO</em></div><div class="roadmap-item"><span class="roadmap-dot"></span><div><small>FASE 03</small><h3>Firmware da CYD</h3><p>A primeira versão rodando na placa.</p></div><em>PLANEJADO</em></div><div class="roadmap-item"><span class="roadmap-dot"></span><div><small>FASE 04</small><h3>Companheiro no celular</h3><p>Conectar a Carol aos sentidos e recursos do telefone.</p></div><em>FUTURO</em></div></div></div></section>
+    <section class="roadmap-section" id="roadmap"><div class="section-wrap roadmap-grid"><div><div class="section-kicker">04 / PRÓXIMOS PASSOS</div><h2>Uma patinha<br>de cada vez.</h2><p>Sem pressa e sem pular etapas. A Carol vai crescer junto com o projeto.</p></div><div class="roadmap"><div class="roadmap-item done"><span class="roadmap-dot"></span><div><small>FUNDAÇÃO</small><h3>Site e identidade visual</h3><p>A casa online do projeto está no ar.</p></div><em>AGORA</em></div><div class="roadmap-item next"><span class="roadmap-dot"></span><div><small>FASE 02</small><h3>Carol em pixel art</h3><p>Animações quadro a quadro: idle, andar, dormir e brincar.</p></div><em>PRÓXIMO</em></div><div class="roadmap-item"><span class="roadmap-dot"></span><div><small>FASE 03</small><h3>Firmware da CYD</h3><p>A primeira versão rodando na placa.</p></div><em>PLANEJADO</em></div><div class="roadmap-item"><span class="roadmap-dot"></span><div><small>FASE 04</small><h3>Companheiro no celular</h3><p>Conectar a Carol aos sentidos e recursos do telefone.</p></div><em>FUTURO</em></div></div></div></section>
   </main>
   <footer class="footer section-wrap"><a class="brand" href="#home"><span class="brand-mark">c.</span><span>carol<span class="brand-muted">-os</span></span></a><span>Feito com curiosidade, paciência e um pouco de caos.</span><a href="https://github.com/victorvicente1404-wq/Carol-OS" target="_blank" rel="noreferrer">PROJETO OPEN SOURCE ↗</a></footer>
+  <button class="back-to-top" type="button" aria-label="Voltar ao topo">↑</button>
   <script src="carol-animation.js"></script>
   <script src="script.js"></script>
 </body>
