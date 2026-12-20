@@ -11,11 +11,24 @@ O projeto está sendo desenvolvido em C++ com Arduino framework, priorizando bai
 - [x] Wi-Fi/NTP preparado (credenciais configuradas localmente).
 - [x] Cartão microSD inicializado por SPI.
 - [x] Estrutura `/CarolOS/Apps`, `/CarolOS/Assets` e `/CarolOS/Data`.
-- [x] Gerenciador de arquivos desenha o conteúdo do diretório atual.
-- [ ] Touchscreen integrado ao gerenciador de arquivos.
-- [ ] Calibração e navegação por toque.
+- [x] Controlador XPT2046 integrado ao firmware.
+- [ ] Calibração das coordenadas de toque.
+- [ ] Ações de interface acionadas pelo toque.
 
-**Importante:** o touchscreen ainda está em teste isolado. O controlador XPT2046 usa os pinos SPI 25/32/39, enquanto o cartão SD usa 18/23/19. No ESP32 clássico, ambos dependem do mesmo periférico SPI geral (VSPI), então não devem ser inicializados como dois barramentos independentes simultâneos sem uma estratégia de compartilhamento/remapeamento. Por isso, o teste de touch está separado em `tests/TouchTest/` e não interfere no firmware principal.
+**Estado do touch:** o firmware lê o controlador XPT2046 e imprime coordenadas brutas no Serial Monitor ao iniciar um toque. A calibração para converter esses valores em posições da tela e a navegação por toque ainda precisam ser feitas na placa.
+
+## Compartilhamento SPI
+
+O display usa o barramento HSPI nos GPIOs 12/13/14. O SD e o XPT2046 usam o periférico VSPI, mas a placa liga cada dispositivo a grupos diferentes de GPIOs.
+
+Para integrar os dois sem criar dois objetos SPI concorrentes, o firmware usa **um único objeto `SPIClass sharedSPI(VSPI)`** e remapeia seus pinos conforme necessário:
+
+- SD: SCK 18, MISO 19, MOSI 23, CS 5.
+- Touch: SCK 25, MISO 39, MOSI 32, CS 33, IRQ 36.
+
+O cartão é montado uma vez com `SD.begin(SD_CS, sharedSPI)`. Durante uma leitura do touch, o código encerra o mapeamento atual do VSPI, remapeia o mesmo host para os pinos do XPT2046, lê o controlador e restaura imediatamente os pinos do SD. O pino IRQ ativo em nível baixo evita remapear o barramento quando não há toque.
+
+**Importante:** essa estratégia é uma integração inicial de desenvolvimento e ainda precisa de validação física com o cartão e a tela funcionando juntos. Não faça operações no cartão enquanto o VSPI estiver remapeado para o touch.
 
 ## Hardware conhecido
 
@@ -43,9 +56,8 @@ O projeto está sendo desenvolvido em C++ com Arduino framework, priorizando bai
 Instalar pelo Library Manager:
 
 - TFT_eSPI by Bodmer
-- XPT2046_Touchscreen by Paul Stoffregen (somente para o teste isolado)
-
-As bibliotecas SPI, SD, WiFi e time fazem parte do pacote ESP32/Arduino.
+- XPT2046_Touchscreen by Paul Stoffregen
+- As bibliotecas SPI, SD, WiFi e time fazem parte do pacote ESP32/Arduino.
 
 ## Configuração TFT_eSPI
 
@@ -94,7 +106,7 @@ O sketch principal é um snapshot de desenvolvimento. A compilação e o teste f
 
 ## Teste isolado do touch
 
-Abrir `tests/TouchTest/TouchTest.ino` como um sketch separado. Esse teste usa o VSPI remapeado para os pinos do XPT2046 e **não deve ser executado junto com a inicialização do cartão SD**.
+O sketch `tests/TouchTest/TouchTest.ino` permanece disponível como diagnóstico independente, mas o touch já possui uma rotina de leitura no firmware principal. Use o teste isolado apenas para comparar o funcionamento do controlador, nunca simultaneamente com o firmware principal.
 
 ## Estrutura do cartão SD
 
