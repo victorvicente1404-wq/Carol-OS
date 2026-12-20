@@ -1,6 +1,7 @@
 #include <SPI.h>
 #include <SD.h>
 #include <TFT_eSPI.h>
+#include <XPT2046_Touchscreen.h>
 #include <WiFi.h>
 #include <time.h>
 #include <string.h>
@@ -11,8 +12,21 @@ const char* password = "";
 
 const int SD_CS = 5;
 
+// CYD 2.8" touch controller (XPT2046).
+#define TOUCH_CS   33
+#define TOUCH_IRQ  36
+#define TOUCH_SCK  25
+#define TOUCH_MISO 39
+#define TOUCH_MOSI 32
+
+// SD and touch share VSPI. We remap the same SPI host between devices.
+// Never access the SD filesystem while the bus is mapped to the touch pins.
+SPIClass sharedSPI(VSPI);
+XPT2046_Touchscreen touch(TOUCH_CS, TOUCH_IRQ);
+
 char currentPath[64] = "/CarolOS";
 bool fileManagerOpen = true;
+bool touchWasPressed = false;
 unsigned long lastClockUpdate = 0;
 
 TFT_eSPI tft = TFT_eSPI();
@@ -22,6 +36,19 @@ void listDirectory(const char* path);
 void enterDirectory(const char* folderName);
 void goBackDirectory();
 void drawFileManager();
+void switchSPIToSD();
+void switchSPIToTouch();
+void readTouch();
+
+void switchSPIToSD() {
+  sharedSPI.end();
+  sharedSPI.begin(18, 19, 23, SD_CS);
+}
+
+void switchSPIToTouch() {
+  sharedSPI.end();
+  sharedSPI.begin(TOUCH_SCK, TOUCH_MISO, TOUCH_MOSI, TOUCH_CS);
+}
 
 void setup() {
   Serial.begin(115200);
@@ -78,10 +105,10 @@ void setup() {
   Serial.print("Flash: ");
   Serial.println(ESP.getFlashChipSize());
 
-  // SD card uses the default VSPI pins remapped to the CYD SD connector.
-  SPI.begin(18, 19, 23, SD_CS);
+  // Start the shared VSPI on the SD pins and mount the card once.
+  sharedSPI.begin(18, 19, 23, SD_CS);
 
-  if (SD.begin(SD_CS)) {
+  if (SD.begin(SD_CS, sharedSPI)) {
     Serial.println("SD CARD OK");
 
     if (!SD.exists("/CarolOS")) {
@@ -94,6 +121,16 @@ void setup() {
 
     strcpy(currentPath, "/CarolOS");
     drawFileManager();
+
+    // Initialize XPT2046 on its own pin mapping, then return VSPI to SD.
+    pinMode(TOUCH_IRQ, INPUT);
+    switchSPIToTouch();
+    touch.begin(sharedSPI);
+    touch.setRotation(3);
+    switchSPIToSD();
+
+    Serial.println("TOUCH CONTROLLER INITIALIZED");
+    Serial.println("Tap the screen to print raw touch coordinates.");
   } else {
     Serial.println("SD CARD ERROR");
     tft.fillScreen(TFT_BLACK);
@@ -206,7 +243,6 @@ void drawFileManager() {
   File file = root.openNextFile();
   int y = 65;
 
-  // The display has room for only a limited number of rows.
   while (file && y <= 215) {
     const bool directory = file.isDirectory();
 
@@ -232,12 +268,41 @@ void drawFileManager() {
   root.close();
 }
 
+void readTouch() {
+  // IRQ is active-low. Avoid remapping SPI when nobody is touching.
+  const bool irqPressed = digitalRead(TOUCH_IRQ) == LOW;
+
+  if (!irqPressed) {
+    touchWasPressed = false;
+    return;
+  }
+
+  switchSPIToTouch();
+  const bool pressed = touch.touched();
+
+  if (pressed && !touchWasPressed) {
+    TS_Point point = touch.getPoint();
+
+    Serial.print("TOUCH X: ");
+    Serial.print(point.x);
+    Serial.print(" | Y: ");
+    Serial.print(point.y);
+    Serial.print(" | Z: ");
+    Serial.println(point.z);
+  }
+
+  touchWasPressed = pressed;
+  switchSPIToSD();
+}
+
 void loop() {
+  readTouch();
+
   if (!fileManagerOpen &&
       millis() - lastClockUpdate >= 1000) {
     lastClockUpdate = millis();
     drawClock();
   }
 
-  delay(10);
+  delay(20);
 }
