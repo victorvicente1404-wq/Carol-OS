@@ -788,49 +788,154 @@ void handleHomeTouch() {
 
 
 void handleFileManagerTouch() {
-  if(!touchJustReleased)return;
-  if(!touchIsClick){
-    int dy=touchCurrentPosition.y-touchStartPosition.y;
-    if(dy<=-25&&fileManagerHasMoreEntries){fileManagerScrollOffset+=6;drawFileManager();}
-    else if(dy>=25&&fileManagerScrollOffset>0){fileManagerScrollOffset-=6;if(fileManagerScrollOffset<0)fileManagerScrollOffset=0;drawFileManager();}
+  if (!touchJustReleased) return;
+
+  // Arrastar para cima/baixo percorre a lista sem abrir uma pasta.
+  if (!touchIsClick) {
+    const int deltaY = touchCurrentPosition.y - touchStartPosition.y;
+
+    if (deltaY <= -25 && fileManagerHasMoreEntries) {
+      fileManagerScrollOffset += 6;
+      drawFileManager();
+    } else if (deltaY >= 25 && fileManagerScrollOffset > 0) {
+      fileManagerScrollOffset -= 6;
+      if (fileManagerScrollOffset < 0) fileManagerScrollOffset = 0;
+      drawFileManager();
+    }
+
     return;
   }
-  if(isInsideHitbox(touchCurrentPosition,fileManagerBackButton)){goBackDirectory();return;}
-  for(int i=0;i<visibleFolderCount;i++)if(isInsideHitbox(touchCurrentPosition,folderHitboxes[i])){enterDirectory(folderNames[i]);return;}
-  for(int i=0;i<visibleFileCount;i++)if(isInsideHitbox(touchCurrentPosition,fileHitboxes[i])){
-    snprintf(selectedFilePath,sizeof(selectedFilePath),"%s/%s",currentPath,visibleFileNames[i]);
-    snprintf(selectedFileName,sizeof(selectedFileName),"%s",visibleFileNames[i]);
+
+  if (isInsideHitbox(touchCurrentPosition, fileManagerBackButton)) {
+    goBackDirectory();
+    return;
+  }
+
+  for (int i = 0; i < visibleFolderCount; i++) {
+    if (isInsideHitbox(touchCurrentPosition, folderHitboxes[i])) {
+      enterDirectory(folderNames[i]);
+      return;
+    }
+  }
+
+  for (int i = 0; i < visibleFileCount; i++) {
+    if (!isInsideHitbox(touchCurrentPosition, fileHitboxes[i])) continue;
+
+    snprintf(selectedFilePath, sizeof(selectedFilePath),
+             "%s/%s", currentPath, visibleFileNames[i]);
+    snprintf(selectedFileName, sizeof(selectedFileName),
+             "%s", visibleFileNames[i]);
+
     if (hasExtension(selectedFileName, ".bmp")) {
       galleryOpenedFromFileManager = true;
       currentScreen = SCREEN_GALLERY;
       drawBmp24(selectedFilePath);
+    } else if (
+      hasExtension(selectedFileName, ".txt") ||
+      hasExtension(selectedFileName, ".log") ||
+      hasExtension(selectedFileName, ".csv") ||
+      hasExtension(selectedFileName, ".ini") ||
+      hasExtension(selectedFileName, ".cfg")
+    ) {
+      currentScreen = SCREEN_READER;
+      drawTextViewer(selectedFilePath);
+    } else {
+      Serial.println("Unsupported file type.");
     }
-    else if(hasExtension(selectedFileName,".txt")||hasExtension(selectedFileName,".log")||hasExtension(selectedFileName,".csv")||hasExtension(selectedFileName,".ini")||hasExtension(selectedFileName,".cfg")){currentScreen=SCREEN_READER;drawTextViewer(selectedFilePath);}
-    else Serial.println("Unsupported file type.");
+
     return;
   }
 }
 
 void drawFileManager() {
-  visibleFolderCount=0;visibleFileCount=0;tft.fillScreen(TFT_BLACK);
-  tft.fillRect(0,0,320,35,TFT_PURPLE);tft.setTextColor(TFT_WHITE,TFT_PURPLE);tft.setTextSize(2);
-  tft.setCursor(10,10);tft.print("FILE MANAGER");tft.setCursor(260,10);tft.print("BACK");
-  tft.setTextColor(TFT_WHITE,TFT_BLACK);tft.setTextSize(1);tft.setCursor(10,50);tft.print(currentPath);tft.drawRect(5,5,310,230,TFT_PURPLE);
-  File root=SD.open(currentPath);if(!root||!root.isDirectory()){tft.setTextColor(TFT_RED,TFT_BLACK);tft.setCursor(15,70);tft.print("DIRECTORY ERROR");if(root)root.close();return;}
-  File file=root.openNextFile();int y=65,count=0,shown=0;fileManagerHasMoreEntries=false;
-  while(file){
-    bool dir=file.isDirectory();const char* n=file.name();const char* p=strrchr(n,'/');const char* name=p?p+1:n;
-    if(count>=fileManagerScrollOffset&&shown<8){
-      tft.setCursor(15,y);
-      if(dir){tft.setTextColor(TFT_PURPLE,TFT_BLACK);tft.print("[DIR] ");if(visibleFolderCount<MAX_VISIBLE_FOLDERS){snprintf(folderNames[visibleFolderCount],sizeof(folderNames[0]),"%s",name);folderHitboxes[visibleFolderCount]={5,y,310,18};visibleFolderCount++;}}
-      else {tft.setTextColor(TFT_WHITE,TFT_BLACK);tft.print("[FILE] ");if(visibleFileCount<MAX_VISIBLE_FILES){snprintf(visibleFileNames[visibleFileCount],sizeof(visibleFileNames[0]),"%s",name);fileHitboxes[visibleFileCount]={5,y,310,18};visibleFileCount++;}}
-      tft.println(name);y+=20;shown++;
-    }
-    count++;file.close();file=root.openNextFile();
+  visibleFolderCount = 0;
+  visibleFileCount = 0;
+
+  tft.fillScreen(TFT_BLACK);
+  tft.fillRect(0, 0, 320, 35, TFT_PURPLE);
+  tft.setTextColor(TFT_WHITE, TFT_PURPLE);
+  tft.setTextSize(2);
+  tft.setCursor(10, 10);
+  tft.print("FILE MANAGER");
+  tft.setCursor(260, 10);
+  tft.print("BACK");
+
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.setTextSize(1);
+  tft.setCursor(10, 50);
+  tft.print(currentPath);
+  tft.drawRect(5, 5, 310, 230, TFT_PURPLE);
+
+  File root = SD.open(currentPath);
+  if (!root || !root.isDirectory()) {
+    tft.setTextColor(TFT_RED, TFT_BLACK);
+    tft.setCursor(15, 70);
+    tft.print("DIRECTORY ERROR");
+    if (root) root.close();
+    return;
   }
-  fileManagerHasMoreEntries=count>fileManagerScrollOffset+8;
-  if(count==0){tft.setTextColor(CAROL_LILAC,TFT_BLACK);tft.setCursor(15,75);tft.print("EMPTY DIRECTORY");}
-  else if(fileManagerScrollOffset>0||fileManagerHasMoreEntries){tft.setTextColor(CAROL_LILAC,TFT_BLACK);tft.setCursor(190,222);tft.print("SWIPE TO SCROLL");}
+
+  File file = root.openNextFile();
+  int y = 65;
+  int entryCount = 0;
+  int visibleEntryCount = 0;
+  fileManagerHasMoreEntries = false;
+
+  while (file) {
+    const bool isDirectory = file.isDirectory();
+    const char* entryName = file.name();
+    const char* separator = strrchr(entryName, '/');
+    const char* displayName = separator ? separator + 1 : entryName;
+
+    if (entryCount >= fileManagerScrollOffset && visibleEntryCount < 8) {
+      tft.setCursor(15, y);
+
+      if (isDirectory) {
+        tft.setTextColor(TFT_PURPLE, TFT_BLACK);
+        tft.print("[DIR] ");
+
+        if (visibleFolderCount < MAX_VISIBLE_FOLDERS) {
+          snprintf(folderNames[visibleFolderCount],
+                   sizeof(folderNames[visibleFolderCount]),
+                   "%s", displayName);
+          folderHitboxes[visibleFolderCount] = {5, y, 310, 18};
+          visibleFolderCount++;
+        }
+      } else {
+        tft.setTextColor(TFT_WHITE, TFT_BLACK);
+        tft.print("[FILE] ");
+
+        if (visibleFileCount < MAX_VISIBLE_FILES) {
+          snprintf(visibleFileNames[visibleFileCount],
+                   sizeof(visibleFileNames[visibleFileCount]),
+                   "%s", displayName);
+          fileHitboxes[visibleFileCount] = {5, y, 310, 18};
+          visibleFileCount++;
+        }
+      }
+
+      tft.println(displayName);
+      y += 20;
+      visibleEntryCount++;
+    }
+
+    entryCount++;
+    file.close();
+    file = root.openNextFile();
+  }
+
+  fileManagerHasMoreEntries = entryCount > fileManagerScrollOffset + 8;
+
+  if (entryCount == 0) {
+    tft.setTextColor(CAROL_LILAC, TFT_BLACK);
+    tft.setCursor(15, 75);
+    tft.print("EMPTY DIRECTORY");
+  } else if (fileManagerScrollOffset > 0 || fileManagerHasMoreEntries) {
+    tft.setTextColor(CAROL_LILAC, TFT_BLACK);
+    tft.setCursor(190, 222);
+    tft.print("SWIPE TO SCROLL");
+  }
+
   root.close();
 }
 
@@ -948,11 +1053,8 @@ bool hasExtension(const char* name, const char* extension) {
 }
 
 void noteUserActivity() {
+  // Activity resets the idle timer. Aquarium exits only through its EXIT area.
   lastUserActivity = millis();
-  if (ambientActive) {
-    ambientActive = false;
-    changeScreen(SCREEN_HOME);
-  }
 }
 
 void loadCarolSettings() {
@@ -1602,20 +1704,53 @@ ition,systemBackButton))changeScreen(SCREEN_HOME);}
 
 void loop() {
   readTouch();
-  if(touchJustReleased)noteUserActivity();
+
+  if (touchJustReleased) {
+    noteUserActivity();
+  }
+
   handleBetaSerial();
-  if(currentScreen==SCREEN_FILE_MANAGER)handleFileManagerTouch();
-  else if(currentScreen==SCREEN_HOME||currentScreen==SCREEN_APP_GRID)handleHomeTouch();
-  else if(currentScreen==SCREEN_SYSTEM)handleSystemTouch();
-  else if(currentScreen==SCREEN_SETTINGS)handleSettingsTouch();
-  else if(currentScreen==SCREEN_WIFI)handleWifiTouch();
-  else if(currentScreen==SCREEN_READER)handleTextViewerTouch();
-  else if(currentScreen==SCREEN_GALLERY)handleGalleryTouch();
-  else if(currentScreen==SCREEN_TERMINAL)handleTerminalTouch();
-  else if(currentScreen==SCREEN_AMBIENT)updateAquarium();
-  if(currentScreen==SCREEN_SYSTEM&&millis()-lastTelemetryFrame>=1000){lastTelemetryFrame=millis();updateSystemDiagnostics();}
-  if(currentScreen==SCREEN_HOME&&ambientTimeoutSeconds>0&&millis()-lastUserActivity>=(unsigned long)ambientTimeoutSeconds*1000UL)startAquarium();
-  static unsigned long lastHomeClockUpdate=0;
-  if(currentScreen==SCREEN_HOME&&millis()-lastHomeClockUpdate>=1000){lastHomeClockUpdate=millis();drawHomeClock();}
+
+  if (currentScreen == SCREEN_FILE_MANAGER) {
+    handleFileManagerTouch();
+  } else if (currentScreen == SCREEN_HOME ||
+             currentScreen == SCREEN_APP_GRID) {
+    handleHomeTouch();
+  } else if (currentScreen == SCREEN_SYSTEM) {
+    handleSystemTouch();
+  } else if (currentScreen == SCREEN_SETTINGS) {
+    handleSettingsTouch();
+  } else if (currentScreen == SCREEN_WIFI) {
+    handleWifiTouch();
+  } else if (currentScreen == SCREEN_READER) {
+    handleTextViewerTouch();
+  } else if (currentScreen == SCREEN_GALLERY) {
+    handleGalleryTouch();
+  } else if (currentScreen == SCREEN_TERMINAL) {
+    handleTerminalTouch();
+  } else if (currentScreen == SCREEN_AMBIENT) {
+    updateAquarium();
+  }
+
+  if (currentScreen == SCREEN_SYSTEM &&
+      millis() - lastTelemetryFrame >= 1000) {
+    lastTelemetryFrame = millis();
+    updateSystemDiagnostics();
+  }
+
+  if (currentScreen == SCREEN_HOME &&
+      ambientTimeoutSeconds > 0 &&
+      millis() - lastUserActivity >=
+        (unsigned long)ambientTimeoutSeconds * 1000UL) {
+    startAquarium();
+  }
+
+  static unsigned long lastHomeClockUpdate = 0;
+  if (currentScreen == SCREEN_HOME &&
+      millis() - lastHomeClockUpdate >= 1000) {
+    lastHomeClockUpdate = millis();
+    drawHomeClock();
+  }
+
   delay(20);
 }
