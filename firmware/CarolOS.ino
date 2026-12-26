@@ -7,7 +7,6 @@
 #include <string.h>
 
 #define CAROL_BG       0x0841
-#define TFT_BLACK    0x2105
 #define CAROL_PURPLE   0x781F
 #define CAROL_LILAC    0xC5BF
 
