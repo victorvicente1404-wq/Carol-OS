@@ -177,6 +177,7 @@ void createSystemFolders() {
   SD.mkdir("/CarolOS/Media/Videos");
   SD.mkdir("/CarolOS/Media/Aquariums");
   SD.mkdir("/CarolOS/Media/Playlists");
+  loadSettingsAfterSD();
 }
 
 void setup() {
@@ -459,6 +460,7 @@ void drawSettings() {
 }
 void saveSettings() {
   if (!sdReady) return;
+  SD.remove("/CarolOS/Data/settings.cfg");
   File f = SD.open("/CarolOS/Data/settings.cfg", FILE_WRITE);
   if (!f) return;
   f.printf("%u\n%u\n", brightness, ambientSeconds);
@@ -523,7 +525,7 @@ void drawSystem() {
   tft.setCursor(12, 65); tft.printf("MIN FREE HEAP: %u KB", ESP.getMinFreeHeap() / 1024);
   tft.setCursor(12, 82); tft.printf("FLASH: %u MB", ESP.getFlashChipSize() / (1024 * 1024));
   tft.setCursor(12, 99); tft.printf("CPU: %u MHz", ESP.getCpuFreqMHz());
-  tft.setCursor(12, 116); tft.printf("CHIP REV: %u", ESP.get芯? 0 : 0);
+  tft.setCursor(12, 116); tft.printf("CHIP: %s", ESP.getChipModel().c_str());
   tft.setCursor(12, 133); tft.printf("UPTIME: %lu SEC", millis() / 1000UL);
   tft.setCursor(12, 150); tft.printf("SD: %s", sdReady ? "MOUNTED" : "ERROR");
   tft.setCursor(12, 167); tft.printf("WIFI: %s", WiFi.status() == WL_CONNECTED ? "CONNECTED" : "OFFLINE");
