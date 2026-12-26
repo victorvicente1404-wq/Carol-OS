@@ -22,6 +22,17 @@ struct Hitbox {
   int height;
 };
 
+enum Screen {
+  SCREEN_HOME,
+  SCREEN_APP_GRID,
+  SCREEN_FILE_MANAGER,
+  SCREEN_SETTINGS,
+  SCREEN_WIFI,
+  SCREEN_SYSTEM,
+  SCREEN_TERMINAL,
+  SCREEN_GALLERY
+};
+
 // Configure these locally. Never commit real Wi-Fi credentials.
 const char* ssid = "";
 const char* password = "";
@@ -42,10 +53,23 @@ XPT2046_Touchscreen touch(TOUCH_CS, TOUCH_IRQ);
 
 char currentPath[64] = "/CarolOS";
 bool fileManagerOpen = true;
+bool appGridOpen = false;
 bool touchWasPressed = false;
 bool touchJustPressed = false;
 bool touchJustReleased = false;
 bool touchIsClick = false;
+
+int selectedApp = -1;
+Screen currentScreen = SCREEN_HOME;
+
+Hitbox appGridButton = {10, 12, 28, 28};
+Hitbox fileManagerButton = {57, 55, 72, 60};
+Hitbox settingsButton    = {139, 55, 72, 60};
+Hitbox wifiButton        = {221, 55, 72, 60};
+
+Hitbox systemButton      = {57, 128, 72, 60};
+Hitbox terminalButton    = {139, 128, 72, 60};
+Hitbox galleryButton     = {221, 128, 72, 60};
 
 TouchPoint touchStartPosition;
 TouchPoint touchCurrentPosition;
@@ -66,6 +90,16 @@ void drawFileManager();
 void drawHomeClock();
 void drawBootScreen();
 void drawHome();
+void changeScreen(Screen screen);
+void drawAppGrid();
+void drawFileManagerIcon(int x, int y);
+void drawSettingsIcon(int x, int y);
+void drawTerminalIcon(int x, int y);
+void drawWifiIcon(int x, int y);
+void drawGalleryIcon(int x, int y);
+void drawSystemIcon(int x, int y);
+void selectApp(int app);
+void handleHomeTouch();
 void switchSPIToSD();
 void switchSPIToTouch();
 void readTouch();
@@ -371,14 +405,6 @@ void drawHome() {
   // Indicador de sistema
   tft.fillCircle(296, 20, 4, TFT_GREEN);
 
-  // Cabeçalho
-  tft.fillRect(3, 3, 314, 32, TFT_BLACK);
-
-  tft.setTextColor(TFT_WHITE, TFT_BLACK);
-  tft.setTextSize(2);
-  tft.setCursor(12, 12);
-  tft.print("CAROL-OS");
-
   // Widget de relógio
   tft.fillRoundRect(57, 50, 245, 75, 8, TFT_BLACK);
 
@@ -407,6 +433,298 @@ void drawHome() {
   tft.print(freeRAM / 1024);
   tft.print(" KB FREE");
 
+}
+
+
+void drawAppGrid() {
+  tft.fillScreen(TFT_BLACK);
+
+  // Borda principal
+  tft.drawRect(2, 2, 316, 236, CAROL_PURPLE);
+
+  // Barra lateral
+  tft.fillRect(3, 3, 43, 234, TFT_BLACK);
+  tft.drawFastVLine(46, 3, 234, CAROL_PURPLE);
+
+  // Botão de aplicativos
+  tft.drawRect(10, 12, 28, 28, CAROL_PURPLE);
+  tft.drawFastHLine(16, 21, 16, TFT_WHITE);
+  tft.drawFastHLine(16, 27, 16, TFT_WHITE);
+  tft.drawFastHLine(16, 33, 16, TFT_WHITE);
+
+  // Cabeçalho
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.setTextSize(2);
+  tft.setCursor(57, 13);
+  tft.print("APPLICATIONS");
+
+  // Primeira linha de aplicativos
+  int appX[] = {57, 139, 221};
+  int appY[] = {55, 128};
+
+  for (int row = 0; row < 2; row++) {
+    for (int col = 0; col < 3; col++) {
+      int x = appX[col];
+      int y = appY[row];
+
+      tft.drawRoundRect(x, y, 72, 60, 6, CAROL_PURPLE);
+    }
+  }
+
+  // Nomes dos aplicativos
+  // Ícone do File Manager
+  drawFileManagerIcon(69, 57);
+  // Ícone de configurações
+  drawSettingsIcon(151, 57);
+  // Icone do WiFi
+  drawWifiIcon(233, 57);
+  // Icone do terminal
+  drawTerminalIcon(151, 130);
+  // Icone da galeria
+  drawGalleryIcon(233, 130);
+  // Icone da sistem
+  drawSystemIcon(69, 130);
+  tft.setTextSize(1);
+  tft.setTextColor(CAROL_LILAC, TFT_BLACK);
+
+  tft.setCursor(69, 105);
+  tft.print("FILE MGR");
+
+  tft.setCursor(159, 105);
+  tft.print("SETTINGS");
+
+  tft.setCursor(246, 105);
+  tft.print("WI-FI");
+
+  tft.setCursor(75, 174);
+  tft.print("SYSTEM");
+
+  tft.setCursor(157, 174);
+  tft.print("TERMINAL");
+
+  tft.setCursor(245, 174);
+  tft.print("GALLERY");
+}
+
+void drawFileManagerIcon(int x, int y) {
+
+  // Estrutura externa da pasta
+  tft.drawRoundRect(x + 3, y + 12, 42, 32, 4, CAROL_PURPLE);
+
+  // Parte superior
+  tft.drawLine(x + 3, y + 12, x + 3, y + 7, CAROL_LILAC);
+  tft.drawLine(x + 3, y + 7, x + 19, y + 7, CAROL_LILAC);
+  tft.drawLine(x + 19, y + 7, x + 24, y + 12, CAROL_LILAC);
+
+  // Reforço interno
+  tft.drawRoundRect(x + 7, y + 17, 34, 22, 2, CAROL_LILAC);
+
+  // Indicadores industriais
+  tft.drawFastVLine(x + 12, y + 22, 12, CAROL_PURPLE);
+  tft.drawFastHLine(x + 17, y + 27, 18, CAROL_PURPLE);
+  tft.drawFastHLine(x + 17, y + 33, 12, CAROL_PURPLE);
+}
+
+void drawSettingsIcon(int x, int y) {
+
+  // Corpo externo
+  tft.drawCircle(x + 24, y + 23, 16, CAROL_PURPLE);
+  tft.drawCircle(x + 24, y + 23, 13, CAROL_LILAC);
+
+  // Dentes da engrenagem
+  tft.fillRect(x + 21, y + 3, 6, 8, CAROL_PURPLE);
+  tft.fillRect(x + 21, y + 35, 6, 8, CAROL_PURPLE);
+
+  tft.fillRect(x + 4, y + 20, 8, 6, CAROL_PURPLE);
+  tft.fillRect(x + 36, y + 20, 8, 6, CAROL_PURPLE);
+
+  // Núcleo
+  tft.drawCircle(x + 24, y + 23, 7, CAROL_PURPLE);
+  tft.fillCircle(x + 24, y + 23, 3, CAROL_LILAC);
+
+  // Marcas de orientação
+  tft.drawPixel(x + 24, y + 13, TFT_WHITE);
+  tft.drawPixel(x + 24, y + 33, TFT_WHITE);
+  tft.drawPixel(x + 14, y + 23, TFT_WHITE);
+  tft.drawPixel(x + 34, y + 23, TFT_WHITE);
+}
+
+void drawTerminalIcon(int x, int y) {
+
+  // Estrutura externa
+  tft.drawRoundRect(x + 3, y + 5, 42, 36, 3, CAROL_PURPLE);
+
+  // Cabeçalho do terminal
+  tft.drawFastHLine(x + 5, y + 13, 38, CAROL_LILAC);
+
+  // Indicadores de sistema
+  tft.fillCircle(x + 10, y + 9, 1, TFT_WHITE);
+  tft.fillCircle(x + 16, y + 9, 1, CAROL_LILAC);
+  tft.fillCircle(x + 22, y + 9, 1, CAROL_PURPLE);
+
+  // Símbolo de comando
+  tft.drawLine(x + 10, y + 19, x + 18, y + 25, CAROL_LILAC);
+  tft.drawLine(x + 18, y + 25, x + 10, y + 31, CAROL_LILAC);
+
+  // Linha de execução
+  tft.drawFastHLine(x + 23, y + 31, 12, CAROL_PURPLE);
+  tft.drawFastHLine(x + 23, y + 36, 17, CAROL_LILAC);
+}
+
+void drawWifiIcon(int x, int y) {
+
+  // Base da antena
+  tft.drawRoundRect(x + 15, y + 29, 18, 12, 2, CAROL_PURPLE);
+  tft.fillRect(x + 20, y + 33, 8, 4, CAROL_LILAC);
+
+  // Haste central
+  tft.drawFastVLine(x + 24, y + 19, 11, CAROL_LILAC);
+
+  // Ondas de transmissão
+  tft.drawArc(x + 24, y + 25, 20, 20, 225, 315, CAROL_PURPLE, TFT_BLACK);
+  tft.drawArc(x + 24, y + 25, 13, 13, 225, 315, CAROL_LILAC, TFT_BLACK);
+
+  // Indicador de sinal
+  tft.fillCircle(x + 24, y + 18, 3, TFT_WHITE);
+
+  // Marcas laterais
+  tft.drawFastHLine(x + 5, y + 42, 8, CAROL_PURPLE);
+  tft.drawFastHLine(x + 35, y + 42, 8, CAROL_PURPLE);
+}
+
+void drawGalleryIcon(int x, int y) {
+  // Estrutura externa
+  tft.drawRoundRect(x + 3, y + 5, 42, 36, 3, CAROL_PURPLE);
+
+  // Moldura interna
+  tft.drawRect(x + 8, y + 10, 32, 26, CAROL_LILAC);
+
+  // Sol
+  tft.fillCircle(x + 31, y + 17, 4, TFT_WHITE);
+
+  // Montanhas
+  tft.drawLine(x + 10, y + 33, x + 20, y + 21, CAROL_PURPLE);
+  tft.drawLine(x + 20, y + 21, x + 27, y + 29, CAROL_LILAC);
+  tft.drawLine(x + 27, y + 29, x + 33, y + 23, CAROL_PURPLE);
+  tft.drawLine(x + 33, y + 23, x + 38, y + 33, CAROL_LILAC);
+
+  // Indicador inferior
+  tft.drawFastHLine(x + 14, y + 38, 20, CAROL_PURPLE);
+}
+
+void drawSystemIcon(int x, int y) {
+  // Estrutura central
+  tft.drawRoundRect(x + 5, y + 5, 38, 38, 4, CAROL_PURPLE);
+
+  // Núcleo
+  tft.drawRect(x + 15, y + 15, 18, 18, CAROL_LILAC);
+  tft.fillRect(x + 21, y + 21, 6, 6, TFT_WHITE);
+
+  // Conexões superiores e inferiores
+  tft.drawFastVLine(x + 24, y, 5, CAROL_LILAC);
+  tft.drawFastVLine(x + 24, y + 43, 5, CAROL_LILAC);
+
+  // Conexões laterais
+  tft.drawFastHLine(x, y + 24, 5, CAROL_LILAC);
+  tft.drawFastHLine(x + 43, y + 24, 5, CAROL_LILAC);
+
+  // Indicadores
+  tft.fillCircle(x + 12, y + 12, 2, CAROL_LILAC);
+  tft.fillCircle(x + 36, y + 12, 2, CAROL_LILAC);
+  tft.fillCircle(x + 12, y + 36, 2, CAROL_LILAC);
+  tft.fillCircle(x + 36, y + 36, 2, CAROL_LILAC);
+}
+
+void selectApp(int app) {
+  selectedApp = app;
+
+  switch (selectedApp) {
+    case 0:
+      Serial.println("APP SELECTED: FILE MANAGER");
+      break;
+
+    case 1:
+      Serial.println("APP SELECTED: SETTINGS");
+      break;
+
+    case 2:
+      Serial.println("APP SELECTED: WI-FI");
+      break;
+
+    case 3:
+      Serial.println("APP SELECTED: SYSTEM");
+      break;
+
+    case 4:
+      Serial.println("APP SELECTED: TERMINAL");
+      break;
+
+    case 5:
+      Serial.println("APP SELECTED: GALLERY");
+      break;
+  }
+}
+
+void changeScreen(Screen screen) {
+  currentScreen = screen;
+
+  switch (currentScreen) {
+    case SCREEN_HOME:
+      drawHome();
+      break;
+
+    case SCREEN_APP_GRID:
+      drawAppGrid();
+      break;
+
+    case SCREEN_FILE_MANAGER:
+      drawFileManager();
+      break;
+
+    default:
+      break;
+  }
+}
+
+void handleHomeTouch() {
+  if (!touchIsClick || !touchJustReleased) {
+    return;
+  }
+
+  if (isInsideHitbox(touchCurrentPosition, appGridButton)) {
+
+    appGridOpen = !appGridOpen;
+
+    if (appGridOpen) {
+      changeScreen(SCREEN_APP_GRID);
+    } else {
+      changeScreen(SCREEN_HOME);
+    }
+  }
+
+  else if (appGridOpen) {
+    if (isInsideHitbox(touchCurrentPosition, fileManagerButton)) {
+      selectApp(0);
+      appGridOpen = false;
+      changeScreen(SCREEN_FILE_MANAGER);
+    }
+
+    else if (isInsideHitbox(touchCurrentPosition, settingsButton)) {
+      selectApp(1);
+    }
+    else if (isInsideHitbox(touchCurrentPosition, wifiButton)) {
+      selectApp(2);
+    }
+    else if (isInsideHitbox(touchCurrentPosition, systemButton)) {
+      selectApp(3);
+    }
+    else if (isInsideHitbox(touchCurrentPosition, terminalButton)) {
+      selectApp(4);
+    }
+    else if (isInsideHitbox(touchCurrentPosition, galleryButton)) {
+      selectApp(5);
+    }
+  }
 }
 
 void drawFileManager() {
@@ -563,11 +881,13 @@ void loop() {
     drawClock();
   }
 
+  handleHomeTouch();
+
   delay(20);
 
   static unsigned long lastHomeClockUpdate = 0;
 
-  if (millis() - lastHomeClockUpdate >= 1000) {
+  if (!appGridOpen && millis() - lastHomeClockUpdate >= 1000) {
     lastHomeClockUpdate = millis();
     drawHomeClock();
   }
