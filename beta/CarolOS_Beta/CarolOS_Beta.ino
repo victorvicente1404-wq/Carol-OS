@@ -30,7 +30,9 @@ enum Screen {
   SCREEN_WIFI,
   SCREEN_SYSTEM,
   SCREEN_TERMINAL,
-  SCREEN_GALLERY
+  SCREEN_GALLERY,
+  SCREEN_READER,
+  SCREEN_AMBIENT
 };
 
 // Configure these locally. Never commit real Wi-Fi credentials.
@@ -105,6 +107,7 @@ void drawSettings();void handleSettingsTouch();void loadCarolSettings();void sav
 void drawWifiManager();void handleWifiTouch();void scanWifiNetworks();
 void drawTerminalInfo();void processSerialCommand(const char*);void handleBetaSerial();
 void drawTextViewer(const char*);void handleTextViewerTouch();void drawGallery();void handleGalleryTouch();
+void handleTerminalTouch();
 void drawAquarium();void updateAquarium();void startAquarium();
 void drawBmp24(const char*);bool hasExtension(const char*,const char*);void noteUserActivity();
 
@@ -919,7 +922,7 @@ void readTouch() {
 bool hasExtension(const char*n,const char*e){if(!n||!e)return false;size_t a=strlen(n),b=strlen(e);if(a<b)return false;for(size_t i=0;i<b;i++){char x=n[a-b+i],y=e[i];if(x>='A'&&x<='Z')x+=32;if(y>='A'&&y<='Z')y+=32;if(x!=y)return false;}return true;}
 void noteUserActivity(){lastUserActivity=millis();if(ambientActive){ambientActive=false;changeScreen(SCREEN_HOME);}}
 void loadCarolSettings(){File f=SD.open("/CarolOS/Data/settings.cfg",FILE_READ);if(!f)return;while(f.available()){String s=f.readStringUntil('\n');s.trim();if(s.startsWith("ambient_timeout=")){int v=s.substring(16).toInt();if(v>=30&&v<=1800)ambientTimeoutSeconds=v;}}f.close();}
-void saveCarolSettings(){File f=SD.open("/CarolOS/Data/settings.cfg",FILE_WRITE);if(f){f.print("ambient_timeout=");f.println(ambientTimeoutSeconds);f.close();}}
+void saveCarolSettings(){SD.remove("/CarolOS/Data/settings.cfg");File f=SD.open("/CarolOS/Data/settings.cfg",FILE_WRITE);if(f){f.print("ambient_timeout=");f.println(ambientTimeoutSeconds);f.close();}}
 void drawSettings(){tft.fillScreen(TFT_BLACK);tft.drawRect(2,2,316,236,CAROL_PURPLE);tft.fillRect(3,3,314,32,CAROL_PURPLE);tft.setTextColor(TFT_WHITE,CAROL_PURPLE);tft.setTextSize(2);tft.setCursor(10,10);tft.print("SETTINGS");tft.setCursor(260,10);tft.print("BACK");tft.setTextColor(CAROL_LILAC,TFT_BLACK);tft.setTextSize(1);tft.setCursor(18,55);tft.print("AMBIENT MODE DELAY");tft.drawRoundRect(55,82,55,42,5,CAROL_PURPLE);tft.drawRoundRect(210,82,55,42,5,CAROL_PURPLE);tft.setTextColor(TFT_WHITE,TFT_BLACK);tft.setTextSize(2);tft.setCursor(75,94);tft.print("-");tft.setCursor(230,94);tft.print("+");tft.setCursor(125,94);tft.print(ambientTimeoutSeconds/60);tft.print(" MIN");tft.drawRoundRect(55,145,210,42,5,CAROL_PURPLE);tft.setTextColor(CAROL_LILAC,TFT_BLACK);tft.setCursor(77,159);tft.print("START AQUARIUM");tft.setTextSize(1);tft.setCursor(18,210);tft.print("CONFIGURATION SAVED TO SD");}
 void handleSettingsTouch(){if(!touchJustReleased||!touchIsClick)return;if(isInsideHitbox(touchCurrentPosition,moduleBackButton)){changeScreen(SCREEN_HOME);return;}if(isInsideHitbox(touchCurrentPosition,settingsMinusButton)){if(ambientTimeoutSeconds>60)ambientTimeoutSeconds-=60;saveCarolSettings();drawSettings();}else if(isInsideHitbox(touchCurrentPosition,settingsPlusButton)){if(ambientTimeoutSeconds<1800)ambientTimeoutSeconds+=60;saveCarolSettings();drawSettings();}else if(isInsideHitbox(touchCurrentPosition,settingsAmbientButton))startAquarium();}
 void drawWifiManager(){tft.fillScreen(TFT_BLACK);tft.drawRect(2,2,316,236,CAROL_PURPLE);tft.fillRect(3,3,314,32,CAROL_PURPLE);tft.setTextColor(TFT_WHITE,CAROL_PURPLE);tft.setTextSize(2);tft.setCursor(10,10);tft.print("WI-FI MANAGER");tft.setCursor(260,10);tft.print("BACK");tft.drawRoundRect(15,45,115,30,4,CAROL_PURPLE);tft.drawRoundRect(190,45,115,30,4,CAROL_PURPLE);tft.setTextSize(1);tft.setTextColor(CAROL_LILAC,TFT_BLACK);tft.setCursor(38,56);tft.print("SCAN NETWORKS");tft.setCursor(220,56);tft.print("DISABLE");tft.setCursor(15,91);if(WiFi.status()==WL_CONNECTED){tft.setTextColor(TFT_GREEN,TFT_BLACK);tft.print("CONNECTED ");tft.print(WiFi.localIP());}else{tft.setTextColor(CAROL_LILAC,TFT_BLACK);tft.print("RADIO OFF / NOT CONNECTED");}if(wifiScanDone){int n=wifiNetworkCount<6?wifiNetworkCount:6;for(int i=0;i<n;i++){tft.setCursor(15,115+i*17);tft.setTextColor(TFT_WHITE,TFT_BLACK);tft.print(i+1);tft.print(". ");tft.print(WiFi.SSID(i));tft.print(" ");tft.print(WiFi.RSSI(i));tft.print("dBm");}if(!wifiNetworkCount){tft.setCursor(15,120);tft.print("NO NETWORKS FOUND");}}else{tft.setCursor(15,130);tft.print("Radio activates only when scanning.");}}
@@ -935,6 +938,7 @@ uint32_t bmpRead32(File&f){uint32_t v=f.read();v|=(uint32_t)f.read()<<8;v|=(uint
 void drawBmp24(const char*path){File f=SD.open(path,FILE_READ);if(!f){Serial.println("BMP OPEN ERROR");return;}if(bmpRead16(f)!=0x4D42){f.close();Serial.println("NOT BMP");return;}bmpRead32(f);bmpRead32(f);uint32_t off=bmpRead32(f),hdr=bmpRead32(f);int32_t w=(int32_t)bmpRead32(f),h=(int32_t)bmpRead32(f);uint16_t planes=bmpRead16(f),bits=bmpRead16(f);uint32_t comp=bmpRead32(f);if(hdr<40||w<=0||h==0||w>320||abs(h)>240||planes!=1||bits!=24||comp!=0){f.close();tft.fillScreen(TFT_BLACK);tft.setTextColor(TFT_RED,TFT_BLACK);tft.setCursor(10,100);tft.print("24-BIT BMP / MAX 320x240");return;}bool top=h<0;if(h<0)h=-h;uint32_t stride=(w*3+3)&~3;static uint16_t row[320];tft.fillScreen(TFT_BLACK);for(int y=0;y<h;y++){int sy=top?y:h-1-y;if(!f.seek(off+(uint32_t)sy*stride))break;for(int x=0;x<w;x++){uint8_t b=f.read(),g=f.read(),r=f.read();row[x]=tft.color565(r,g,b);}for(uint32_t p=w*3;p<stride;p++)f.read();tft.pushImage((320-w)/2,y+(240-h)/2,w,1,row);}f.close();tft.drawRect(2,2,316,236,CAROL_PURPLE);tft.fillRect(245,3,72,24,CAROL_PURPLE);tft.setTextColor(TFT_WHITE,CAROL_PURPLE);tft.setTextSize(1);tft.setCursor(258,11);tft.print("BACK");}
 void drawGallery(){tft.fillScreen(TFT_BLACK);tft.drawRect(2,2,316,236,CAROL_PURPLE);tft.fillRect(3,3,314,32,CAROL_PURPLE);tft.setTextColor(TFT_WHITE,CAROL_PURPLE);tft.setTextSize(2);tft.setCursor(10,10);tft.print("GALLERY / BMP");tft.setCursor(260,10);tft.print("BACK");tft.setTextColor(CAROL_LILAC,TFT_BLACK);tft.setTextSize(1);tft.setCursor(15,55);tft.print("Tap BMP files in File Manager.");tft.setCursor(15,78);tft.print("24-bit uncompressed BMP supported.");tft.setCursor(15,96);tft.print("Maximum dimensions: 320 x 240.");tft.setCursor(15,145);tft.print("Store images in /CarolOS/Assets");}
 void handleGalleryTouch(){if(touchJustReleased&&touchIsClick&&isInsideHitbox(touchCurrentPosition,moduleBackButton))changeScreen(SCREEN_HOME);}
+void handleTerminalTouch(){if(touchJustReleased&&touchIsClick&&isInsideHitbox(touchCurrentPosition,moduleBackButton))changeScreen(SCREEN_HOME);}
 void drawAquarium(){tft.fillScreen(TFT_BLACK);tft.drawRect(2,2,316,236,CAROL_PURPLE);tft.fillRect(3,3,314,22,0x100A);tft.setTextColor(CAROL_LILAC,0x100A);tft.setTextSize(1);tft.setCursor(10,10);tft.print("CAROL AQUARIUM");tft.setCursor(260,10);tft.print("EXIT");tft.drawFastHLine(5,220,310,0x3DDF);tft.drawFastHLine(5,224,310,0x3DDF);for(int i=0;i<6;i++){int x=(i*53+aquariumFrame*2)%300+10,y=50+((i*31+aquariumFrame*3)%150);tft.drawCircle(x,y,2+(i%2),CAROL_LILAC);}tft.fillEllipse(145,125,22,10,CAROL_PURPLE);tft.fillCircle(132,123,3,CAROL_LILAC);tft.fillCircle(158,123,3,CAROL_LILAC);tft.drawFastHLine(130,135,30,CAROL_LILAC);}
 void startAquarium(){ambientActive=true;currentScreen=SCREEN_AMBIENT;lastAmbientFrame=0;drawAquarium();}
 void updateAquarium(){if(touchJustReleased&&touchIsClick&&isInsideHitbox(touchCurrentPosition,ambientExitButton)){ambientActive=false;changeScreen(SCREEN_HOME);return;}if(millis()-lastAmbientFrame>=180){lastAmbientFrame=millis();aquariumFrame++;if(aquariumFrame%5==0)drawAquarium();}}
@@ -953,6 +957,7 @@ void loop() {
   else if(currentScreen==SCREEN_WIFI)handleWifiTouch();
   else if(currentScreen==SCREEN_READER)handleTextViewerTouch();
   else if(currentScreen==SCREEN_GALLERY)handleGalleryTouch();
+  else if(currentScreen==SCREEN_TERMINAL)handleTerminalTouch();
   else if(currentScreen==SCREEN_AMBIENT)updateAquarium();
   if(currentScreen==SCREEN_SYSTEM&&millis()-lastTelemetryFrame>=1000){lastTelemetryFrame=millis();updateSystemDiagnostics();}
   if(currentScreen==SCREEN_HOME&&ambientTimeoutSeconds>0&&millis()-lastUserActivity>=(unsigned long)ambientTimeoutSeconds*1000UL)startAquarium();
