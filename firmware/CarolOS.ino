@@ -661,69 +661,84 @@ void drawSystemIcon(int x, int y) {
 }
 
 void drawCatMascot(int x, int y) {
+  // Sprite 24x24: cada pixel ocupa 2x2 pixels na tela.
+  // '.' transparente, '#' pelo preto e '+' reflexo do pelo.
   const char* catSprite[] = {
-    "....##........##..",
-    "...####......####.",
-    "..######....######",
-    ".################.",
-    "##################",
-    "###..########..###",
-    "###..########..###",
-    "##################",
-    ".################.",
-    "..##############..",
-    ".....########.....",
-    ".....########.....",
-    ".....########.....",
-    "....##########....",
-    "...############...",
-    "..##############..",
-    "..##############..",
-    "..##############..",
-    "..###..####..###..",
-    "..###..####..###.."
+    ".......##........##.....",
+    "......####......####....",
+    ".....######....######...",
+    "....################....",
+    "...##################...",
+    "..####################..",
+    "..####################..",
+    ".######################.",
+    ".######################.",
+    "########################",
+    "########################",
+    "##########..############",
+    "##########..############",
+    ".######################.",
+    "..####################..",
+    "...##################...",
+    "....################....",
+    ".....##############.....",
+    "......############......",
+    ".....##############.....",
+    "....################....",
+    "....####....####........",
+    "...#####....#####.......",
+    "...####......####......."
   };
 
+  const int spriteWidth = 24;
+  const int spriteHeight = 24;
   const int pixelSize = 2;
-  const int spriteHeight = 20;
-  const int spriteWidth = 18;
 
-  const uint16_t fur = 0x2104;
-  const uint16_t highlight = 0x4208;
+  const uint16_t fur = 0x18E3;
+  const uint16_t furLight = 0x39E7;
+  const uint16_t ear = CAROL_LILAC;
 
-  // Corpo da personagem
+  // Corpo e cabeça.
   for (int row = 0; row < spriteHeight; row++) {
     for (int col = 0; col < spriteWidth; col++) {
-      if (catSprite[row][col] == '#') {
-        tft.fillRect(
-          x + col * pixelSize,
-          y + row * pixelSize,
-          pixelSize,
-          pixelSize,
-          fur
-        );
+      const char pixel = catSprite[row][col];
+
+      if (pixel == '#') {
+        tft.fillRect(x + col * pixelSize, y + row * pixelSize,
+                     pixelSize, pixelSize, fur);
+      } else if (pixel == '+') {
+        tft.fillRect(x + col * pixelSize, y + row * pixelSize,
+                     pixelSize, pixelSize, furLight);
       }
     }
   }
 
-  // Detalhes internos das orelhas
-  tft.fillRect(x + 8, y + 6, 4, 6, CAROL_LILAC);
-  tft.fillRect(x + 26, y + 6, 4, 6, CAROL_LILAC);
+  // Interior das orelhas.
+  tft.fillTriangle(x + 14, y + 5, x + 19, y + 5,
+                   x + 16, y + 13, ear);
+  tft.fillTriangle(x + 31, y + 5, x + 36, y + 5,
+                   x + 33, y + 13, ear);
 
-  // Olhos lilás
-  tft.fillRect(x + 10, y + 18, 4, 6, CAROL_LILAC);
-  tft.fillRect(x + 24, y + 18, 4, 6, CAROL_LILAC);
+  // Olhos lilás e pequenos brilhos.
+  tft.fillRect(x + 12, y + 20, 5, 7, CAROL_LILAC);
+  tft.fillRect(x + 30, y + 20, 5, 7, CAROL_LILAC);
+  tft.drawPixel(x + 13, y + 21, TFT_WHITE);
+  tft.drawPixel(x + 31, y + 21, TFT_WHITE);
 
-  // Pequeno brilho nos olhos
-  tft.drawPixel(x + 10, y + 18, TFT_WHITE);
-  tft.drawPixel(x + 24, y + 18, TFT_WHITE);
+  // Focinho discreto.
+  tft.fillTriangle(x + 21, y + 29, x + 26, y + 29,
+                   x + 23, y + 32, furLight);
+  tft.drawFastVLine(x + 23, y + 32, 3, furLight);
 
-  // Cauda
-  tft.fillRect(x + 32, y + 30, 4, 4, highlight);
-  tft.fillRect(x + 34, y + 26, 4, 4, fur);
-  tft.fillRect(x + 36, y + 22, 4, 4, fur);
+  // Patinhas dianteiras.
+  tft.drawFastHLine(x + 12, y + 43, 8, furLight);
+  tft.drawFastHLine(x + 29, y + 43, 8, furLight);
+
+  // Cauda curvada ao lado do corpo.
+  tft.drawLine(x + 39, y + 39, x + 43, y + 34, fur);
+  tft.drawLine(x + 43, y + 34, x + 44, y + 27, fur);
+  tft.drawLine(x + 44, y + 27, x + 41, y + 23, furLight);
 }
-
 void selectApp(int app) {
   selectedApp = app;
 
