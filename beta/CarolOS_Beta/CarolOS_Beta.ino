@@ -5,861 +5,1096 @@
 #include <WiFi.h>
 #include <time.h>
 #include <string.h>
-#include <math.h>
-
-// Carol-OS Beta - CYD ESP32-2432S028R
-// Stable firmware remains in firmware/CarolOS.ino.
-// This beta intentionally uses only the libraries already in the stable sketch.
 
 #define CAROL_BG       0x0841
 #define CAROL_PURPLE   0x781F
 #define CAROL_LILAC    0xC5BF
-#define CAROL_DARK     0x1082
-#define CAROL_GREEN    0x07E0
-#define CAROL_RED      0xF800
-#define CAROL_WHITE    0xFFFF
 
-#define SD_CS          5
-#define TOUCH_CS       33
-#define TOUCH_IRQ      36
-#define TOUCH_SCK      25
-#define TOUCH_MISO     39
-#define TOUCH_MOSI     32
+struct TouchPoint {
+  int x;
+  int y;
+};
 
-#define SCREEN_W       320
-#define SCREEN_H       240
-#define MAX_ENTRIES    32
-#define MAX_TEXT_LINES 12
-#define PATH_SIZE      96
-
-// Leave these empty. Configure credentials locally; never commit passwords.
-const char* WIFI_SSID = "";
-const char* WIFI_PASSWORD = "";
-
-SPIClass sharedSPI(VSPI);
-TFT_eSPI tft = TFT_eSPI();
-XPT2046_Touchscreen touch(TOUCH_CS, TOUCH_IRQ);
+struct Hitbox {
+  int x;
+  int y;
+  int width;
+  int height;
+};
 
 enum Screen {
   SCREEN_HOME,
-  SCREEN_APPS,
-  SCREEN_FILES,
+  SCREEN_APP_GRID,
+  SCREEN_FILE_MANAGER,
   SCREEN_SETTINGS,
   SCREEN_WIFI,
   SCREEN_SYSTEM,
   SCREEN_TERMINAL,
-  SCREEN_GALLERY,
-  SCREEN_TEXT,
-  SCREEN_AQUARIUM,
-  SCREEN_AMBIENT
+  SCREEN_GALLERY
 };
 
-struct Point { int16_t x, y; };
-struct Rect { int16_t x, y, w, h; };
-struct Entry {
-  char name[64];
-  bool directory;
-  uint32_t size;
-};
+// Configure these locally. Never commit real Wi-Fi credentials.
+const char* ssid = "";
+const char* password = "";
 
-Screen screenNow = SCREEN_HOME;
-char currentPath[PATH_SIZE] = "/CarolOS";
-char selectedFile[PATH_SIZE] = "";
-char textLines[MAX_TEXT_LINES][48];
-uint8_t textLineCount = 0;
-uint8_t fileCount = 0;
-uint8_t scrollOffset = 0;
-Entry entries[MAX_ENTRIES];
+const int SD_CS = 5;
 
-bool sdReady = false;
-bool touchDown = false;
-bool clickReleased = false;
-bool isClick = false;
-Point touchStart = {0, 0};
-Point touchNow = {0, 0};
+// CYD 2.8" touch controller (XPT2046).
+#define TOUCH_CS   33
+#define TOUCH_IRQ  36
+#define TOUCH_SCK  25
+#define TOUCH_MISO 39
+#define TOUCH_MOSI 32
 
-uint8_t brightness = 220;
-uint16_t ambientSeconds = 0; // 0 = disabled
-bool ambientActive = false;
-bool aquariumWasAmbient = false;
-unsigned long lastActivity = 0;
-unsigned long lastClock = 0;
-unsigned long lastSystemRefresh = 0;
-unsigned long lastAquariumFrame = 0;
-unsigned long lastWiFiScan = 0;
-int wifiCount = 0;
-int wifiSelected = 0;
-String wifiNames[12];
+// SD and touch share VSPI. We remap the same SPI host between devices.
+// Never access the SD filesystem while the bus is mapped to the touch pins.
+SPIClass sharedSPI(VSPI);
+XPT2046_Touchscreen touch(TOUCH_CS, TOUCH_IRQ);
 
-struct Fish {
-  float x, y, speed;
-  uint8_t size;
-  bool right;
-  uint16_t color;
-};
-Fish fish[4];
-struct Bubble { float x, y, speed; };
-Bubble bubbles[7];
+char currentPath[64] = "/CarolOS";
+bool fileManagerOpen = true;
+bool appGridOpen = false;
+bool touchWasPressed = false;
+bool touchJustPressed = false;
+bool touchJustReleased = false;
+bool touchIsClick = false;
 
-const Rect appButton = {8, 8, 34, 30};
-const Rect backButton = {250, 3, 66, 31};
+int selectedApp = -1;
+Screen currentScreen = SCREEN_HOME;
+
+Hitbox appGridButton = {10, 12, 28, 28};
+Hitbox fileManagerButton = {57, 55, 72, 60};
+Hitbox settingsButton    = {139, 55, 72, 60};
+Hitbox wifiButton        = {221, 55, 72, 60};
+
+Hitbox systemButton      = {57, 128, 72, 60};
+Hitbox terminalButton    = {139, 128, 72, 60};
+Hitbox galleryButton     = {221, 128, 72, 60};
+Hitbox fileManagerBackButton = {250, 0, 65, 35};
+Hitbox systemBackButton = {250, 0, 65, 35};
+
+const int MAX_VISIBLE_FOLDERS = 8;
+Hitbox folderHitboxes[MAX_VISIBLE_FOLDERS];
+char folderNames[MAX_VISIBLE_FOLDERS][64];
+int visibleFolderCount = 0;
+int fileManagerScrollOffset = 0;
+bool fileManagerHasMoreEntries = false;
+
+TouchPoint touchStartPosition;
+TouchPoint touchCurrentPosition;
+
+
+
+unsigned long lastClockUpdate = 0;
+
+TFT_eSPI tft = TFT_eSPI();
+
+TouchPoint convertTouch(int rawX, int rawY);
+
+void drawClock();
+void listDirectory(const char* path);
+void enterDirectory(const char* folderName);
+void goBackDirectory();
+void drawFileManager();
+void drawHomeClock();
+void drawBootScreen();
+void drawHome();
+void changeScreen(Screen screen);
+void drawAppGrid();
+void drawFileManagerIcon(int x, int y);
+void drawSettingsIcon(int x, int y);
+void drawTerminalIcon(int x, int y);
+void drawWifiIcon(int x, int y);
+void drawGalleryIcon(int x, int y);
+void drawSystemIcon(int x, int y);
+void selectApp(int app);
+void handleHomeTouch();
+void handleFileManagerTouch();
+void switchSPIToSD();
+void switchSPIToTouch();
+void readTouch();
+
+// BETA ADDITION: system diagnostics.
+void drawSystemDiagnostics();
+void updateSystemDiagnostics();
+void handleSystemTouch();
+
+bool isInsideHitbox(TouchPoint point, Hitbox area);
 
 void switchSPIToSD() {
   sharedSPI.end();
   sharedSPI.begin(18, 19, 23, SD_CS);
 }
+
 void switchSPIToTouch() {
   sharedSPI.end();
   sharedSPI.begin(TOUCH_SCK, TOUCH_MISO, TOUCH_MOSI, TOUCH_CS);
 }
 
-Point convertTouch(int rawX, int rawY) {
-  Point p;
-  p.x = constrain(map(rawX, 281, 3859, 0, 319), 0, 319);
-  p.y = constrain(map(rawY, 386, 3645, 0, 239), 0, 239);
-  return p;
-}
-bool inside(Point p, Rect r) {
-  return p.x >= r.x && p.x <= r.x + r.w &&
-         p.y >= r.y && p.y <= r.y + r.h;
+TouchPoint convertTouch(int rawX, int rawY) {
+  TouchPoint point;
+
+  point.x = map(rawX, 281, 3859, 0, 319);
+  point.y = map(rawY, 386, 3645, 0, 239);
+
+  point.x = constrain(point.x, 0, 319);
+  point.y = constrain(point.y, 0, 239);
+
+  return point;
 }
 
-void drawHeader(const char* title) {
-  tft.fillScreen(TFT_BLACK);
-  tft.drawRect(2, 2, 316, 236, CAROL_PURPLE);
-  tft.fillRect(3, 3, 314, 32, CAROL_BG);
-  tft.setTextColor(CAROL_WHITE, CAROL_BG);
-  tft.setTextSize(2);
-  tft.setCursor(10, 11);
-  tft.print(title);
-  tft.setTextSize(1);
-  tft.setTextColor(CAROL_LILAC, CAROL_BG);
-  tft.setCursor(270, 14);
-  tft.print("BACK");
-}
-void drawBoot() {
-  tft.fillScreen(TFT_BLACK);
-  tft.drawRect(5, 5, 310, 230, CAROL_PURPLE);
-  tft.setTextColor(CAROL_WHITE, TFT_BLACK);
-  tft.setTextSize(3);
-  tft.setCursor(25, 88);
-  tft.print("CAROL-OS");
-  tft.setTextSize(1);
-  tft.setTextColor(CAROL_LILAC, TFT_BLACK);
-  tft.setCursor(80, 125);
-  tft.print("BETA // SYSTEM INITIALIZING");
-  tft.drawRect(40, 175, 240, 8, CAROL_PURPLE);
-  for (int x = 42; x < 278; x += 12) {
-    tft.fillRect(x, 177, 8, 4, CAROL_PURPLE);
-    delay(12);
+bool isInsideHitbox(TouchPoint point, Hitbox area) {
+
+  if (point.x >= area.x &&
+      point.x <= area.x + area.width &&
+      point.y >= area.y &&
+      point.y <= area.y + area.height) {
+    return true;
   }
-}
-void drawHome();
-void drawApps();
-void drawFiles();
-void drawSettings();
-void drawWiFi();
-void drawSystem();
-void drawTerminal();
-void drawGallery();
-void drawAquarium(bool ambient);
-void openTextFile(const char* path);
-void changeScreen(Screen next);
 
-void createSystemFolders() {
-  SD.mkdir("/CarolOS");
-  SD.mkdir("/CarolOS/Apps");
-  SD.mkdir("/CarolOS/Assets");
-  SD.mkdir("/CarolOS/Data");
-  SD.mkdir("/CarolOS/Media");
-  SD.mkdir("/CarolOS/Media/Images");
-  SD.mkdir("/CarolOS/Media/GIFs");
-  SD.mkdir("/CarolOS/Media/Videos");
-  SD.mkdir("/CarolOS/Media/Aquariums");
-  SD.mkdir("/CarolOS/Media/Playlists");
-
+  return false;
 }
 
 void setup() {
   Serial.begin(115200);
-  delay(150);
+  delay(200);
+
   tft.init();
-  tft.setRotation(3);
   tft.invertDisplay(true);
+  tft.setRotation(3);
   tft.fillScreen(TFT_BLACK);
-  drawBoot();
-  setupLedc();
+  drawBootScreen();
 
-  pinMode(TOUCH_IRQ, INPUT);
-  switchSPIToSD();
-  sdReady = SD.begin(SD_CS, sharedSPI);
-  if (sdReady) {
-    createSystemFolders();
-    loadSettings();
-    ledcWrite(21, brightness);
-    Serial.println("SD: OK");
-  } else {
-    Serial.println("SD: ERROR - booting with limited functions");
-  }
+  tft.drawRect(5, 5, 310, 230, TFT_PURPLE);
+  tft.fillRect(10, 10, 300, 30, TFT_PURPLE);
+  tft.setTextColor(TFT_WHITE, TFT_PURPLE);
+  tft.setTextSize(2);
+  tft.setCursor(20, 17);
+  tft.println("CAROL-OS");
 
-  switchSPIToTouch();
-  touch.begin(sharedSPI);
-  touch.setRotation(3);
-  switchSPIToSD();
+  // Wi-Fi is optional; the firmware must still boot without it.
+  if (ssid[0] != '\0' && password[0] != '\0') {
+    WiFi.begin(ssid, password);
+    const unsigned long wifiStart = millis();
 
-  // Wi-Fi stays off unless credentials are configured by the owner.
-  if (WIFI_SSID[0] && WIFI_PASSWORD[0]) {
-    WiFi.mode(WIFI_STA);
-    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-    unsigned long started = millis();
-    while (WiFi.status() != WL_CONNECTED && millis() - started < 8000) {
-      delay(100);
+    while (WiFi.status() != WL_CONNECTED &&
+           millis() - wifiStart < 15000) {
+      delay(500);
+      Serial.println("Connecting to Wi-Fi...");
     }
+
     if (WiFi.status() == WL_CONNECTED) {
-      configTime(-10800, 0, "pool.ntp.org", "time.google.com");
+      Serial.println("WIFI CONNECTED");
+      Serial.println(WiFi.localIP());
+
+      configTime(-10800, 0, "pool.ntp.org");
+      struct tm timeInfo;
+
+      if (getLocalTime(&timeInfo, 5000)) {
+        Serial.println("TIME SYNC OK");
+      } else {
+        Serial.println("TIME SYNC FAILED");
+      }
     } else {
+      Serial.println("WIFI TIMEOUT - continuing offline");
       WiFi.disconnect(true);
-      WiFi.mode(WIFI_OFF);
     }
   } else {
-    WiFi.mode(WIFI_OFF);
+    Serial.println("Wi-Fi credentials not configured - offline mode");
   }
 
-  randomSeed(esp_random());
-  for (int i = 0; i < 4; i++) {
-    fish[i].x = random(25, 290);
-    fish[i].y = random(85, 190);
-    fish[i].speed = 0.45f + (random(10) / 10.0f);
-    fish[i].size = 5 + random(5);
-    fish[i].right = random(2);
-    fish[i].color = (i % 2) ? CAROL_LILAC : CAROL_PURPLE;
+  Serial.println("CAROL-OS HARDWARE DIAGNOSTICS");
+  Serial.print("Free heap: ");
+  Serial.println(ESP.getFreeHeap());
+  Serial.print("PSRAM: ");
+  Serial.println(ESP.getPsramSize());
+  Serial.print("Flash: ");
+  Serial.println(ESP.getFlashChipSize());
+
+  // Start the shared VSPI on the SD pins and mount the card once.
+  sharedSPI.begin(18, 19, 23, SD_CS);
+
+  if (SD.begin(SD_CS, sharedSPI)) {
+    Serial.println("SD CARD OK");
+
+    if (!SD.exists("/CarolOS")) {
+      SD.mkdir("/CarolOS");
+    }
+
+    SD.mkdir("/CarolOS/Apps");
+    SD.mkdir("/CarolOS/Assets");
+    SD.mkdir("/CarolOS/Data");
+
+    strcpy(currentPath, "/CarolOS");
+    drawHome();
+
+    // Initialize XPT2046 on its own pin mapping, then return VSPI to SD.
+    pinMode(TOUCH_IRQ, INPUT);
+    switchSPIToTouch();
+    touch.begin(sharedSPI);
+    touch.setRotation(3);
+    switchSPIToSD();
+
+    Serial.println("TOUCH CONTROLLER INITIALIZED");
+    Serial.println("Tap the screen to print raw touch coordinates.");
+  } else {
+    Serial.println("SD CARD ERROR");
+    tft.fillScreen(TFT_BLACK);
+    tft.setTextColor(TFT_RED, TFT_BLACK);
+    tft.setTextSize(2);
+    tft.setCursor(15, 70);
+    tft.println("SD CARD ERROR");
   }
-  for (int i = 0; i < 7; i++) {
-    bubbles[i].x = random(12, 308);
-    bubbles[i].y = random(70, 220);
-    bubbles[i].speed = 0.35f + random(10) / 20.0f;
+}
+
+void drawClock() {
+  struct tm timeInfo;
+  if (!getLocalTime(&timeInfo)) {
+    return;
   }
 
-  lastActivity = millis();
-  drawHome();
-  Serial.println("Carol-OS Beta ready. Type HELP in Serial Monitor for terminal commands.");
+  char clockText[9];
+  snprintf(clockText, sizeof(clockText), "%02d:%02d:%02d",
+           timeInfo.tm_hour, timeInfo.tm_min, timeInfo.tm_sec);
+
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.setTextSize(4);
+  tft.setCursor(30, 85);
+  tft.print(clockText);
 }
 
 void drawHomeClock() {
-  struct tm ti;
-  tft.fillRect(65, 77, 230, 44, TFT_BLACK);
-  if (getLocalTime(&ti, 5)) {
-    char b[12];
-    snprintf(b, sizeof(b), "%02d:%02d:%02d", ti.tm_hour, ti.tm_min, ti.tm_sec);
-    tft.setTextColor(CAROL_WHITE, TFT_BLACK);
-    tft.setTextSize(4);
-    tft.setCursor(69, 82);
-    tft.print(b);
-  } else {
-    tft.setTextColor(CAROL_LILAC, TFT_BLACK);
-    tft.setTextSize(2);
-    tft.setCursor(75, 91);
-    tft.print("TIME NOT SET");
+  struct tm timeInfo;
+
+  if (!getLocalTime(&timeInfo, 10)) {
+    return;
+  }
+
+  char clockText[9];
+
+  snprintf(clockText, sizeof(clockText),
+           "%02d:%02d:%02d",
+           timeInfo.tm_hour,
+           timeInfo.tm_min,
+           timeInfo.tm_sec);
+          
+
+
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.setTextSize(4);
+  tft.setCursor(70, 82);
+  tft.print(clockText);
+}
+
+void listDirectory(const char* path) {
+  File root = SD.open(path);
+
+  if (!root || !root.isDirectory()) {
+    Serial.println("DIRECTORY ERROR");
+    if (root) root.close();
+    return;
+  }
+
+  File file = root.openNextFile();
+
+  while (file) {
+    if (file.isDirectory()) {
+      Serial.print("[DIR] ");
+    } else {
+      Serial.print("[FILE] ");
+    }
+
+    Serial.println(file.name());
+    file.close();
+    file = root.openNextFile();
+  }
+
+  root.close();
+}
+
+void enterDirectory(const char* folderName) {
+  char nextPath[sizeof(currentPath)];
+
+  const int written = snprintf(nextPath, sizeof(nextPath),
+                               "%s/%s", currentPath, folderName);
+
+  if (written < 0 || written >= (int)sizeof(nextPath)) {
+    Serial.println("PATH TOO LONG");
+    return;
+  }
+
+  File candidate = SD.open(nextPath);
+  if (!candidate || !candidate.isDirectory()) {
+    Serial.println("DIRECTORY NOT FOUND");
+    if (candidate) candidate.close();
+    return;
+  }
+
+  candidate.close();
+  strcpy(currentPath, nextPath);
+  fileManagerScrollOffset = 0;
+  drawFileManager();
+}
+
+void goBackDirectory() {
+  // Na raiz do Carol-OS, BACK retorna à Home.
+  if (strcmp(currentPath, "/CarolOS") == 0) {
+    appGridOpen = false;
+    changeScreen(SCREEN_HOME);
+    return;
+  }
+
+  char* lastSlash = strrchr(currentPath, '/');
+
+  if (lastSlash != nullptr && lastSlash != currentPath) {
+    *lastSlash = '\0';
+
+    // Nunca permite subir acima da pasta principal do sistema.
+    if (strncmp(currentPath, "/CarolOS", 8) != 0) {
+      strcpy(currentPath, "/CarolOS");
+    }
+
+    fileManagerScrollOffset = 0;
+    drawFileManager();
   }
 }
-void drawHome() {
-  screenNow = SCREEN_HOME;
+
+void drawBootScreen() {
+
   tft.fillScreen(TFT_BLACK);
+
+  // Moldura externa
+  tft.drawRect(5, 5, 310, 230, TFT_PURPLE);
+
+  // Linhas decorativas superiores
+  tft.drawFastHLine(20, 35, 60, TFT_PURPLE);
+  tft.drawFastHLine(240, 35, 60, TFT_PURPLE);
+
+  // Pequenos indicadores
+  tft.fillCircle(25, 20, 3, TFT_PURPLE);
+  tft.fillCircle(35, 20, 3, TFT_BLACK);
+  tft.fillCircle(45, 20, 3, TFT_BLACK);
+
+  // Nome principal
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.setTextSize(3);
+
+  tft.setCursor(25, 90);
+  tft.print("CAROL-OS");
+
+  // Subtítulo
+  tft.setTextColor(TFT_PURPLE, TFT_BLACK);
+  tft.setTextSize(1);
+
+  tft.setCursor(91, 125);
+  tft.print("SYSTEM INITIALIZING");
+
+  // Barra de progresso vazia
+  tft.drawRect(40, 175, 240, 8, TFT_PURPLE);
+
+  // Rodapé
+  tft.setTextColor(TFT_BLACK, TFT_BLACK);
+  tft.setCursor(40, 200);
+  tft.print("CAROL SYSTEMS // ESP32");
+
+}
+
+void drawHome() {
+  tft.fillScreen(TFT_BLACK);
+
+  // Borda principal
   tft.drawRect(2, 2, 316, 236, CAROL_PURPLE);
+
+  // Barra lateral
+  tft.fillRect(3, 3, 43, 234, TFT_BLACK);
+
+  // Divisor da barra lateral
   tft.drawFastVLine(46, 3, 234, CAROL_PURPLE);
+
+  // Botão de aplicativos
   tft.drawRect(10, 12, 28, 28, CAROL_PURPLE);
-  tft.drawFastHLine(16, 21, 16, CAROL_WHITE);
-  tft.drawFastHLine(16, 27, 16, CAROL_WHITE);
-  tft.drawFastHLine(16, 33, 16, CAROL_WHITE);
+
+  tft.drawFastHLine(16, 21, 16, TFT_WHITE);
+  tft.drawFastHLine(16, 27, 16, TFT_WHITE);
+  tft.drawFastHLine(16, 33, 16, TFT_WHITE);
+
+  // Atalhos de aplicativos recentes
+
   tft.drawRect(10, 55, 28, 28, CAROL_PURPLE);
   tft.drawRect(10, 95, 28, 28, CAROL_PURPLE);
   tft.drawRect(10, 135, 28, 28, CAROL_PURPLE);
-  tft.setTextColor(CAROL_WHITE, TFT_BLACK);
+
+  // Cabeçalho principal
+  tft.fillRect(47, 3, 270, 35, TFT_BLACK);
+
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
   tft.setTextSize(2);
-  tft.setCursor(58, 13);
+  tft.setCursor(57, 13);
   tft.print("HOME");
-  tft.fillCircle(296, 20, 4, sdReady ? CAROL_GREEN : CAROL_RED);
-  tft.drawRoundRect(57, 50, 245, 75, 8, CAROL_PURPLE);
-  tft.setTextColor(CAROL_LILAC, TFT_BLACK);
+
+  // Indicador de sistema
+  tft.fillCircle(296, 20, 4, TFT_GREEN);
+
+  // Widget de relógio
+  tft.fillRoundRect(57, 50, 245, 75, 8, TFT_BLACK);
+
+  tft.setTextColor(CAROL_PURPLE, TFT_BLACK);
   tft.setTextSize(1);
   tft.setCursor(70, 62);
   tft.print("LOCAL TIME");
-  tft.drawRoundRect(57, 137, 245, 75, 8, CAROL_PURPLE);
+
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.setTextSize(4);
+  tft.setCursor(70, 82);
+
+  // Widget de sistema
+  tft.fillRoundRect(57, 137, 245, 75, 8, TFT_BLACK);
+
+  tft.setTextColor(CAROL_PURPLE, TFT_BLACK);
+  tft.setTextSize(1);
   tft.setCursor(70, 148);
   tft.print("SYSTEM MEMORY");
-  tft.setTextColor(CAROL_WHITE, TFT_BLACK);
+
+  uint32_t freeRAM = ESP.getFreeHeap();
+
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
   tft.setTextSize(2);
   tft.setCursor(70, 170);
-  tft.printf("%u KB FREE", ESP.getFreeHeap() / 1024);
-  drawHomeClock();
+  tft.print(freeRAM / 1024);
+  tft.print(" KB FREE");
+
 }
-void drawApps() {
-  drawHeader("APPLICATIONS");
-  const char* names[] = {"FILE MGR", "SETTINGS", "WI-FI", "SYSTEM", "TERMINAL", "GALLERY", "AQUARIUM"};
-  const int xs[] = {15, 115, 215, 15, 115, 215, 115};
-  const int ys[] = {52, 52, 52, 125, 125, 125, 190};
-  for (int i = 0; i < 7; i++) {
-    tft.drawRoundRect(xs[i], ys[i], 88, 52, 5, CAROL_PURPLE);
-    tft.setTextColor(CAROL_LILAC, TFT_BLACK);
-    tft.setTextSize(1);
-    tft.setCursor(xs[i] + 8, ys[i] + 22);
-    tft.print(names[i]);
+
+
+void drawAppGrid() {
+  tft.fillScreen(TFT_BLACK);
+
+  // Borda principal
+  tft.drawRect(2, 2, 316, 236, CAROL_PURPLE);
+
+  // Barra lateral
+  tft.fillRect(3, 3, 43, 234, TFT_BLACK);
+  tft.drawFastVLine(46, 3, 234, CAROL_PURPLE);
+
+  // Botão de aplicativos
+  tft.drawRect(10, 12, 28, 28, CAROL_PURPLE);
+  tft.drawFastHLine(16, 21, 16, TFT_WHITE);
+  tft.drawFastHLine(16, 27, 16, TFT_WHITE);
+  tft.drawFastHLine(16, 33, 16, TFT_WHITE);
+
+  // Cabeçalho
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.setTextSize(2);
+  tft.setCursor(57, 13);
+  tft.print("APPLICATIONS");
+
+  // Primeira linha de aplicativos
+  int appX[] = {57, 139, 221};
+  int appY[] = {55, 128};
+
+  for (int row = 0; row < 2; row++) {
+    for (int col = 0; col < 3; col++) {
+      int x = appX[col];
+      int y = appY[row];
+
+      tft.drawRoundRect(x, y, 72, 60, 6, CAROL_PURPLE);
+    }
   }
+
+  // Nomes dos aplicativos
+  // Ícone do File Manager
+  drawFileManagerIcon(69, 57);
+  // Ícone de configurações
+  drawSettingsIcon(151, 57);
+  // Icone do WiFi
+  drawWifiIcon(233, 57);
+  // Icone do terminal
+  drawTerminalIcon(151, 130);
+  // Icone da galeria
+  drawGalleryIcon(233, 130);
+  // Icone da sistem
+  drawSystemIcon(69, 130);
+  tft.setTextSize(1);
+  tft.setTextColor(CAROL_LILAC, TFT_BLACK);
+
+  tft.setCursor(69, 105);
+  tft.print("FILE MGR");
+
+  tft.setCursor(159, 105);
+  tft.print("SETTINGS");
+
+  tft.setCursor(246, 105);
+  tft.print("WI-FI");
+
+  tft.setCursor(75, 174);
+  tft.print("SYSTEM");
+
+  tft.setCursor(157, 174);
+  tft.print("TERMINAL");
+
+  tft.setCursor(245, 174);
+  tft.print("GALLERY");
 }
-void changeScreen(Screen next) {
-  screenNow = next;
-  switch (next) {
-    case SCREEN_HOME: drawHome(); break;
-    case SCREEN_APPS: drawApps(); break;
-    case SCREEN_FILES: drawFiles(); break;
-    case SCREEN_SETTINGS: drawSettings(); break;
-    case SCREEN_WIFI: drawWiFi(); break;
-    case SCREEN_SYSTEM: drawSystem(); break;
-    case SCREEN_TERMINAL: drawTerminal(); break;
-    case SCREEN_GALLERY: drawGallery(); break;
-    case SCREEN_AQUARIUM: drawAquarium(false); break;
-    default: break;
+
+void drawFileManagerIcon(int x, int y) {
+
+  // Estrutura externa da pasta
+  tft.drawRoundRect(x + 3, y + 12, 42, 32, 4, CAROL_PURPLE);
+
+  // Parte superior
+  tft.drawLine(x + 3, y + 12, x + 3, y + 7, CAROL_LILAC);
+  tft.drawLine(x + 3, y + 7, x + 19, y + 7, CAROL_LILAC);
+  tft.drawLine(x + 19, y + 7, x + 24, y + 12, CAROL_LILAC);
+
+  // Reforço interno
+  tft.drawRoundRect(x + 7, y + 17, 34, 22, 2, CAROL_LILAC);
+
+  // Indicadores industriais
+  tft.drawFastVLine(x + 12, y + 22, 12, CAROL_PURPLE);
+  tft.drawFastHLine(x + 17, y + 27, 18, CAROL_PURPLE);
+  tft.drawFastHLine(x + 17, y + 33, 12, CAROL_PURPLE);
+}
+
+void drawSettingsIcon(int x, int y) {
+
+  // Corpo externo
+  tft.drawCircle(x + 24, y + 23, 16, CAROL_PURPLE);
+  tft.drawCircle(x + 24, y + 23, 13, CAROL_LILAC);
+
+  // Dentes da engrenagem
+  tft.fillRect(x + 21, y + 3, 6, 8, CAROL_PURPLE);
+  tft.fillRect(x + 21, y + 35, 6, 8, CAROL_PURPLE);
+
+  tft.fillRect(x + 4, y + 20, 8, 6, CAROL_PURPLE);
+  tft.fillRect(x + 36, y + 20, 8, 6, CAROL_PURPLE);
+
+  // Núcleo
+  tft.drawCircle(x + 24, y + 23, 7, CAROL_PURPLE);
+  tft.fillCircle(x + 24, y + 23, 3, CAROL_LILAC);
+
+  // Marcas de orientação
+  tft.drawPixel(x + 24, y + 13, TFT_WHITE);
+  tft.drawPixel(x + 24, y + 33, TFT_WHITE);
+  tft.drawPixel(x + 14, y + 23, TFT_WHITE);
+  tft.drawPixel(x + 34, y + 23, TFT_WHITE);
+}
+
+void drawTerminalIcon(int x, int y) {
+
+  // Estrutura externa
+  tft.drawRoundRect(x + 3, y + 5, 42, 36, 3, CAROL_PURPLE);
+
+  // Cabeçalho do terminal
+  tft.drawFastHLine(x + 5, y + 13, 38, CAROL_LILAC);
+
+  // Indicadores de sistema
+  tft.fillCircle(x + 10, y + 9, 1, TFT_WHITE);
+  tft.fillCircle(x + 16, y + 9, 1, CAROL_LILAC);
+  tft.fillCircle(x + 22, y + 9, 1, CAROL_PURPLE);
+
+  // Símbolo de comando
+  tft.drawLine(x + 10, y + 19, x + 18, y + 25, CAROL_LILAC);
+  tft.drawLine(x + 18, y + 25, x + 10, y + 31, CAROL_LILAC);
+
+  // Linha de execução
+  tft.drawFastHLine(x + 23, y + 31, 12, CAROL_PURPLE);
+  tft.drawFastHLine(x + 23, y + 36, 17, CAROL_LILAC);
+}
+
+void drawWifiIcon(int x, int y) {
+
+  // Base da antena
+  tft.drawRoundRect(x + 15, y + 29, 18, 12, 2, CAROL_PURPLE);
+  tft.fillRect(x + 20, y + 33, 8, 4, CAROL_LILAC);
+
+  // Haste central
+  tft.drawFastVLine(x + 24, y + 19, 11, CAROL_LILAC);
+
+  // Ondas de transmissão
+  tft.drawArc(x + 24, y + 25, 20, 20, 225, 315, CAROL_PURPLE, TFT_BLACK);
+  tft.drawArc(x + 24, y + 25, 13, 13, 225, 315, CAROL_LILAC, TFT_BLACK);
+
+  // Indicador de sinal
+  tft.fillCircle(x + 24, y + 18, 3, TFT_WHITE);
+
+  // Marcas laterais
+  tft.drawFastHLine(x + 5, y + 42, 8, CAROL_PURPLE);
+  tft.drawFastHLine(x + 35, y + 42, 8, CAROL_PURPLE);
+}
+
+void drawGalleryIcon(int x, int y) {
+  // Estrutura externa
+  tft.drawRoundRect(x + 3, y + 5, 42, 36, 3, CAROL_PURPLE);
+
+  // Moldura interna
+  tft.drawRect(x + 8, y + 10, 32, 26, CAROL_LILAC);
+
+  // Sol
+  tft.fillCircle(x + 31, y + 17, 4, TFT_WHITE);
+
+  // Montanhas
+  tft.drawLine(x + 10, y + 33, x + 20, y + 21, CAROL_PURPLE);
+  tft.drawLine(x + 20, y + 21, x + 27, y + 29, CAROL_LILAC);
+  tft.drawLine(x + 27, y + 29, x + 33, y + 23, CAROL_PURPLE);
+  tft.drawLine(x + 33, y + 23, x + 38, y + 33, CAROL_LILAC);
+
+  // Indicador inferior
+  tft.drawFastHLine(x + 14, y + 38, 20, CAROL_PURPLE);
+}
+
+void drawSystemIcon(int x, int y) {
+  // Estrutura central
+  tft.drawRoundRect(x + 5, y + 5, 38, 38, 4, CAROL_PURPLE);
+
+  // Núcleo
+  tft.drawRect(x + 15, y + 15, 18, 18, CAROL_LILAC);
+  tft.fillRect(x + 21, y + 21, 6, 6, TFT_WHITE);
+
+  // Conexões superiores e inferiores
+  tft.drawFastVLine(x + 24, y, 5, CAROL_LILAC);
+  tft.drawFastVLine(x + 24, y + 43, 5, CAROL_LILAC);
+
+  // Conexões laterais
+  tft.drawFastHLine(x, y + 24, 5, CAROL_LILAC);
+  tft.drawFastHLine(x + 43, y + 24, 5, CAROL_LILAC);
+
+  // Indicadores
+  tft.fillCircle(x + 12, y + 12, 2, CAROL_LILAC);
+  tft.fillCircle(x + 36, y + 12, 2, CAROL_LILAC);
+  tft.fillCircle(x + 12, y + 36, 2, CAROL_LILAC);
+  tft.fillCircle(x + 36, y + 36, 2, CAROL_LILAC);
+}
+
+void selectApp(int app) {
+  selectedApp = app;
+
+  switch (selectedApp) {
+    case 0:
+      Serial.println("APP SELECTED: FILE MANAGER");
+      break;
+
+    case 1:
+      Serial.println("APP SELECTED: SETTINGS");
+      break;
+
+    case 2:
+      Serial.println("APP SELECTED: WI-FI");
+      break;
+
+    case 3:
+      Serial.println("APP SELECTED: SYSTEM");
+      break;
+
+    case 4:
+      Serial.println("APP SELECTED: TERMINAL");
+      break;
+
+    case 5:
+      Serial.println("APP SELECTED: GALLERY");
+      break;
   }
 }
 
-void drawFiles() {
-  drawHeader("FILE MANAGER");
-  tft.setTextColor(CAROL_LILAC, TFT_BLACK);
-  tft.setTextSize(1);
-  tft.setCursor(10, 42);
-  tft.print(currentPath);
-  fileCount = 0;
-  if (!sdReady) {
-    tft.setTextColor(CAROL_RED, TFT_BLACK);
-    tft.setCursor(12, 80); tft.print("SD CARD UNAVAILABLE");
+void changeScreen(Screen screen) {
+  currentScreen = screen;
+
+  switch (currentScreen) {
+    case SCREEN_HOME:
+      drawHome();
+      break;
+
+    case SCREEN_APP_GRID:
+      drawAppGrid();
+      break;
+
+    case SCREEN_FILE_MANAGER:
+      drawFileManager();
+      break;
+
+    // BETA ADDITION
+    case SCREEN_SYSTEM:
+      drawSystemDiagnostics();
+      break;
+
+    default:
+      break;
+  }
+}
+
+void handleHomeTouch() {
+  if (!touchIsClick || !touchJustReleased) {
     return;
   }
-  File dir = SD.open(currentPath);
-  if (!dir || !dir.isDirectory()) {
-    if (dir) dir.close();
-    tft.setTextColor(CAROL_RED, TFT_BLACK);
-    tft.setCursor(12, 80); tft.print("DIRECTORY ERROR");
-    return;
-  }
-  File f = dir.openNextFile();
-  int y = 62, shown = 0, index = 0;
-  while (f) {
-    if (index >= scrollOffset && shown < 8 && fileCount < MAX_ENTRIES) {
-      Entry &e = entries[fileCount++];
-      const char* raw = f.name();
-      const char* base = strrchr(raw, '/');
-      base = base ? base + 1 : raw;
-      snprintf(e.name, sizeof(e.name), "%s", base);
-      e.directory = f.isDirectory();
-      e.size = f.size();
-      tft.setTextColor(e.directory ? CAROL_PURPLE : CAROL_WHITE, TFT_BLACK);
-      tft.setCursor(12, y);
-      tft.printf("%s %s", e.directory ? "[DIR] " : "[FILE]", e.name);
-      y += 20;
-      shown++;
-    }
-    index++;
-    f.close();
-    f = dir.openNextFile();
-  }
-  dir.close();
-  if (!index) {
-    tft.setTextColor(CAROL_LILAC, TFT_BLACK);
-    tft.setCursor(12, 80); tft.print("EMPTY DIRECTORY");
-  }
-  tft.setTextColor(CAROL_LILAC, TFT_BLACK);
-  tft.setCursor(10, 222);
-  tft.print("TAP ENTRY / SWIPE LIST / BACK");
-}
-void joinPath(char* out, size_t cap, const char* base, const char* name) {
-  if (strcmp(base, "/") == 0) snprintf(out, cap, "/%s", name);
-  else snprintf(out, cap, "%s/%s", base, name);
-}
-void enterSelectedEntry(uint8_t index) {
-  if (index >= fileCount) return;
-  char path[PATH_SIZE];
-  joinPath(path, sizeof(path), currentPath, entries[index].name);
-  if (entries[index].directory) {
-    if (strlen(path) < sizeof(currentPath)) {
-      strcpy(currentPath, path);
-      scrollOffset = 0;
-      drawFiles();
-    }
-  } else {
-    const char* ext = strrchr(entries[index].name, '.');
-    if (ext && (!strcasecmp(ext, ".txt") || !strcasecmp(ext, ".log") || !strcasecmp(ext, ".csv") || !strcasecmp(ext, ".ini"))) {
-      openTextFile(path);
-    } else if (ext && !strcasecmp(ext, ".bmp")) {
-      strcpy(selectedFile, path);
-      changeScreen(SCREEN_GALLERY);
+
+  if (isInsideHitbox(touchCurrentPosition, appGridButton)) {
+
+    appGridOpen = !appGridOpen;
+
+    if (appGridOpen) {
+      changeScreen(SCREEN_APP_GRID);
     } else {
-      Serial.print("Selected file: "); Serial.println(path);
-      tft.fillRect(5, 60, 310, 150, TFT_BLACK);
-      tft.setTextColor(CAROL_LILAC, TFT_BLACK);
-      tft.setCursor(12, 75); tft.print("FILE TYPE NOT PREVIEWED");
-      tft.setCursor(12, 95); tft.print("Path sent to Serial Monitor.");
+      changeScreen(SCREEN_HOME);
+    }
+  }
+
+  else if (appGridOpen) {
+    if (isInsideHitbox(touchCurrentPosition, fileManagerButton)) {
+      selectApp(0);
+      appGridOpen = false;
+      changeScreen(SCREEN_FILE_MANAGER);
+    }
+
+    else if (isInsideHitbox(touchCurrentPosition, settingsButton)) {
+      selectApp(1);
+    }
+    else if (isInsideHitbox(touchCurrentPosition, wifiButton)) {
+      selectApp(2);
+    }
+    else if (isInsideHitbox(touchCurrentPosition, systemButton)) {
+      selectApp(3);
+      appGridOpen = false;
+      changeScreen(SCREEN_SYSTEM);
+    }
+    else if (isInsideHitbox(touchCurrentPosition, terminalButton)) {
+      selectApp(4);
+    }
+    else if (isInsideHitbox(touchCurrentPosition, galleryButton)) {
+      selectApp(5);
     }
   }
 }
-void goBack() {
-  if (screenNow == SCREEN_AMBIENT) { ambientActive = false; drawHome(); return; }
-  if (screenNow == SCREEN_TEXT || screenNow == SCREEN_GALLERY) { drawFiles(); return; }
-  if (screenNow == SCREEN_FILES) {
-    if (!strcmp(currentPath, "/CarolOS")) { drawApps(); screenNow = SCREEN_APPS; return; }
-    char* slash = strrchr(currentPath, '/');
-    if (slash && slash != currentPath) *slash = '\0';
-    if (strcmp(currentPath, "") == 0) strcpy(currentPath, "/CarolOS");
-    scrollOffset = 0;
-    drawFiles();
-    return;
-  }
-  if (screenNow == SCREEN_AQUARIUM) { drawApps(); screenNow = SCREEN_APPS; return; }
-  if (screenNow == SCREEN_APPS) { drawHome(); return; }
-  drawApps(); screenNow = SCREEN_APPS;
-}
 
-void openTextFile(const char* path) {
-  File f = SD.open(path, FILE_READ);
-  if (!f) return;
-  textLineCount = 0;
-  while (f.available() && textLineCount < MAX_TEXT_LINES) {
-    char line[48];
-    size_t n = f.readBytesUntil('\n', line, sizeof(line) - 1);
-    line[n] = '\0';
-    if (n && line[n - 1] == '\r') line[n - 1] = '\0';
-    snprintf(textLines[textLineCount++], sizeof(textLines[0]), "%s", line);
-  }
-  f.close();
-  screenNow = SCREEN_TEXT;
-  drawHeader("TEXT VIEWER");
-  tft.setTextColor(CAROL_WHITE, TFT_BLACK);
-  tft.setTextSize(1);
-  for (int i = 0; i < textLineCount; i++) {
-    tft.setCursor(10, 45 + i * 14);
-    tft.print(textLines[i]);
-  }
-  tft.setTextColor(CAROL_LILAC, TFT_BLACK);
-  tft.setCursor(10, 222); tft.print("FIRST 12 LINES // BACK");
-}
-
-void drawSettings() {
-  drawHeader("SETTINGS");
-  tft.setTextColor(CAROL_WHITE, TFT_BLACK);
-  tft.setTextSize(1);
-  tft.setCursor(15, 55); tft.printf("BACKLIGHT: %u / 255", brightness);
-  tft.drawRoundRect(15, 78, 135, 38, 5, CAROL_PURPLE);
-  tft.setCursor(55, 94); tft.print("DIM -");
-  tft.drawRoundRect(170, 78, 135, 38, 5, CAROL_PURPLE);
-  tft.setCursor(213, 94); tft.print("BRIGHT +");
-  tft.setCursor(15, 145); tft.printf("AMBIENT TIMEOUT: %u MIN", ambientSeconds / 60);
-  tft.drawRoundRect(15, 168, 90, 35, 5, CAROL_PURPLE);
-  tft.setCursor(42, 181); tft.print("OFF");
-  tft.drawRoundRect(115, 168, 90, 35, 5, CAROL_PURPLE);
-  tft.setCursor(145, 181); tft.print("5 MIN");
-  tft.drawRoundRect(215, 168, 90, 35, 5, CAROL_PURPLE);
-  tft.setCursor(242, 181); tft.print("10 MIN");
-  tft.setTextColor(CAROL_LILAC, TFT_BLACK);
-  tft.setCursor(15, 218); tft.print("SETTINGS SAVED TO SD");
-}
-void saveSettings() {
-  if (!sdReady) return;
-  SD.remove("/CarolOS/Data/settings.cfg");
-  File f = SD.open("/CarolOS/Data/settings.cfg", FILE_WRITE);
-  if (!f) return;
-  f.printf("%u\n%u\n", brightness, ambientSeconds);
-  f.close();
-}
-void loadSettings() {
-  if (!sdReady) return;
-  File f = SD.open("/CarolOS/Data/settings.cfg", FILE_READ);
-  if (!f) return;
-  brightness = constrain(f.parseInt(), 20, 255);
-  ambientSeconds = constrain(f.parseInt(), 0, 3600);
-  f.close();
-}
-
-void drawWiFi() {
-  drawHeader("WI-FI");
-  tft.setTextColor(CAROL_WHITE, TFT_BLACK);
-  tft.setTextSize(1);
-  if (WiFi.status() == WL_CONNECTED) {
-    tft.setCursor(12, 48); tft.print("CONNECTED");
-    tft.setCursor(12, 65); tft.print(WiFi.SSID());
-    tft.setCursor(12, 82); tft.print(WiFi.localIP());
-  } else {
-    tft.setCursor(12, 48); tft.print("DISCONNECTED / RADIO OFF");
-  }
-  tft.drawRoundRect(12, 105, 140, 38, 5, CAROL_PURPLE);
-  tft.setCursor(45, 120); tft.print("SCAN NETWORKS");
-  tft.drawRoundRect(168, 105, 140, 38, 5, CAROL_PURPLE);
-  tft.setCursor(198, 120); tft.print("DISCONNECT");
-  for (int i = 0; i < wifiCount && i < 4; i++) {
-    tft.setCursor(15, 158 + i * 15);
-    tft.setTextColor(i == wifiSelected ? CAROL_LILAC : CAROL_WHITE, TFT_BLACK);
-    tft.printf("%c %s", i == wifiSelected ? '>' : ' ', wifiNames[i].c_str());
-  }
-  tft.setTextColor(CAROL_LILAC, TFT_BLACK);
-  tft.setCursor(12, 222); tft.print("SERIAL: WIFI <SSID> <PASSWORD>");
-}
-void scanWiFi() {
-  WiFi.mode(WIFI_STA);
-  WiFi.disconnect();
-  wifiCount = WiFi.scanNetworks(false, true);
-  if (wifiCount > 12) wifiCount = 12;
-  for (int i = 0; i < wifiCount; i++) wifiNames[i] = WiFi.SSID(i);
-  lastWiFiScan = millis();
-  drawWiFi();
-}
-void connectWiFi(const char* name, const char* pass) {
-  WiFi.mode(WIFI_STA);
-  WiFi.begin(name, pass);
-  unsigned long start = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - start < 10000) delay(100);
-  if (WiFi.status() == WL_CONNECTED) configTime(-10800, 0, "pool.ntp.org", "time.google.com");
-  drawWiFi();
-}
-
-void drawSystem() {
-  drawHeader("SYSTEM STATUS");
-  tft.setTextColor(CAROL_WHITE, TFT_BLACK);
-  tft.setTextSize(1);
-  tft.setCursor(12, 48); tft.printf("FREE HEAP: %u KB", ESP.getFreeHeap() / 1024);
-  tft.setCursor(12, 65); tft.printf("MIN FREE HEAP: %u KB", ESP.getMinFreeHeap() / 1024);
-  tft.setCursor(12, 82); tft.printf("FLASH: %u MB", ESP.getFlashChipSize() / (1024 * 1024));
-  tft.setCursor(12, 99); tft.printf("CPU: %u MHz", ESP.getCpuFreqMHz());
-  tft.setCursor(12, 116); tft.print("CHIP: "); tft.print(ESP.getChipModel());
-  tft.setCursor(12, 133); tft.printf("UPTIME: %lu SEC", millis() / 1000UL);
-  tft.setCursor(12, 150); tft.printf("SD: %s", sdReady ? "MOUNTED" : "ERROR");
-  tft.setCursor(12, 167); tft.printf("WIFI: %s", WiFi.status() == WL_CONNECTED ? "CONNECTED" : "OFFLINE");
-  tft.setTextColor(CAROL_LILAC, TFT_BLACK);
-  tft.setCursor(12, 222); tft.print("REFRESHES EVERY 2 SECONDS");
-}
-
-void drawTerminal() {
-  drawHeader("TERMINAL");
-  tft.setTextColor(CAROL_WHITE, TFT_BLACK);
-  tft.setTextSize(1);
-  const char* lines[] = {
-    "LOCAL COMMAND CONSOLE",
-    "Commands via USB Serial Monitor:",
-    "HELP  - command list",
-    "LS    - list current folder",
-    "PWD   - show current path",
-    "CD name / CD ..",
-    "MEM   - heap diagnostics",
-    "WIFI ssid password",
-    "REBOOT - restart board",
-    "This is not a Linux shell."
-  };
-  for (int i = 0; i < 10; i++) {
-    tft.setCursor(12, 48 + i * 15);
-    tft.print(lines[i]);
-  }
-}
-// Terminal-only parent navigation. Unlike the UI BACK action, this does not change screens.
-void goBackDirectory() {
-  if (strcmp(currentPath, "/CarolOS") == 0) {
-    Serial.println("Already at /CarolOS");
+void handleFileManagerTouch() {
+  if (!touchJustReleased) {
     return;
   }
 
-  char* slash = strrchr(currentPath, '/');
-  if (slash && slash != currentPath) {
-    *slash = '\\0';
-  } else {
-    strcpy(currentPath, "/CarolOS");
+  // Arrastar para cima/baixo percorre a lista sem abrir uma pasta.
+  if (!touchIsClick) {
+    const int swipeY = touchCurrentPosition.y - touchStartPosition.y;
+
+    if (swipeY <= -25 && fileManagerHasMoreEntries) {
+      fileManagerScrollOffset += 6;
+      drawFileManager();
+    } else if (swipeY >= 25 && fileManagerScrollOffset > 0) {
+      fileManagerScrollOffset -= 6;
+      if (fileManagerScrollOffset < 0) fileManagerScrollOffset = 0;
+      drawFileManager();
+    }
+    return;
   }
 
-  // Keep terminal navigation inside the Carol-OS folder.
-  if (strncmp(currentPath, "/CarolOS", 8) != 0) {
-    strcpy(currentPath, "/CarolOS");
+  if (isInsideHitbox(touchCurrentPosition, fileManagerBackButton)) {
+    goBackDirectory();
+    return;
   }
-  scrollOffset = 0;
-  Serial.println(currentPath);
-}
 
-void terminalCommand(String command) {
-  command.trim();
-  String upper = command;
-  upper.toUpperCase();
-  if (upper == "HELP") {
-    Serial.println("HELP, LS, PWD, CD <name>, CD .., MEM, WIFI <ssid> <password>, REBOOT");
-  } else if (upper == "LS") {
-    File d = SD.open(currentPath);
-    if (!d) { Serial.println("Cannot open directory"); return; }
-    File f = d.openNextFile();
-    while (f) {
-      Serial.printf("%s %s (%u)\n", f.isDirectory() ? "[DIR]" : "[FILE]", f.name(), (unsigned)f.size());
-      f.close(); f = d.openNextFile();
+  for (int i = 0; i < visibleFolderCount; i++) {
+    if (isInsideHitbox(touchCurrentPosition, folderHitboxes[i])) {
+      enterDirectory(folderNames[i]);
+      return;
     }
-    d.close();
-  } else if (upper == "PWD") {
-    Serial.println(currentPath);
-  } else if (upper == "MEM") {
-    Serial.printf("Free heap: %u | minimum: %u | largest block: %u\n", ESP.getFreeHeap(), ESP.getMinFreeHeap(), ESP.getMaxAllocHeap());
-  } else if (upper.startsWith("CD ")) {
-    String target = command.substring(3); target.trim();
-    if (target == "..") goBackDirectory();
-    else {
-      char path[PATH_SIZE]; joinPath(path, sizeof(path), currentPath, target.c_str());
-      File d = SD.open(path);
-      if (d && d.isDirectory() && strlen(path) < sizeof(currentPath)) {
-        strcpy(currentPath, path); scrollOffset = 0; Serial.println(currentPath);
-      } else Serial.println("Directory not found");
-      if (d) d.close();
-    }
-  } else if (upper.startsWith("WIFI ")) {
-    int split = command.indexOf(' ', 5);
-    if (split < 0) Serial.println("Usage: WIFI <ssid> <password>");
-    else connectWiFi(command.substring(5, split).c_str(), command.substring(split + 1).c_str());
-  } else if (upper == "REBOOT") {
-    ESP.restart();
-  } else {
-    Serial.println("Unknown command. Type HELP.");
   }
 }
 
-void drawGallery() {
-  drawHeader("GALLERY / BMP");
-  if (!selectedFile[0]) {
+void drawFileManager() {
+  visibleFolderCount = 0;
+  tft.fillScreen(TFT_BLACK);
+
+  tft.fillRect(0, 0, 320, 35, TFT_PURPLE);
+  tft.setTextColor(TFT_WHITE, TFT_PURPLE);
+  tft.setTextSize(2);
+  tft.setCursor(10, 10);
+  tft.print("FILE MANAGER");
+
+  // Botao de retorno
+  tft.setCursor(260, 10);
+  tft.print("BACK");
+
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.setTextSize(1);
+  tft.setCursor(10, 50);
+  tft.print(currentPath);
+
+  tft.drawRect(5, 5, 310, 230, TFT_PURPLE);
+
+  File root = SD.open(currentPath);
+  if (!root || !root.isDirectory()) {
+    tft.setTextColor(TFT_RED, TFT_BLACK);
+    tft.setCursor(15, 70);
+    tft.print("DIRECTORY ERROR");
+    if (root) root.close();
+    return;
+  }
+
+  File file = root.openNextFile();
+  int y = 65;
+  int entryCount = 0;
+  int visibleEntryCount = 0;
+  fileManagerHasMoreEntries = false;
+
+  while (file) {
+    const bool directory = file.isDirectory();
+    const char* entryName = file.name();
+    const char* displayName = strrchr(entryName, '/');
+
+    // Algumas implementacoes retornam o caminho completo.
+    if (displayName != nullptr) {
+      displayName++;
+    } else {
+      displayName = entryName;
+    }
+
+    if (entryCount >= fileManagerScrollOffset && visibleEntryCount < 8) {
+      tft.setCursor(15, y);
+
+      if (directory) {
+        tft.setTextColor(TFT_PURPLE, TFT_BLACK);
+        tft.print("[DIR] ");
+
+        if (visibleFolderCount < MAX_VISIBLE_FOLDERS) {
+          snprintf(folderNames[visibleFolderCount],
+                   sizeof(folderNames[visibleFolderCount]),
+                   "%s", displayName);
+
+          folderHitboxes[visibleFolderCount] = {5, y, 310, 18};
+          visibleFolderCount++;
+        }
+      } else {
+        tft.setTextColor(TFT_WHITE, TFT_BLACK);
+        tft.print("[FILE] ");
+      }
+
+      tft.println(displayName);
+      y += 20;
+      visibleEntryCount++;
+    }
+
+    entryCount++;
+    file.close();
+    file = root.openNextFile();
+  }
+
+  fileManagerHasMoreEntries = entryCount > fileManagerScrollOffset + 8;
+
+  if (entryCount == 0) {
     tft.setTextColor(CAROL_LILAC, TFT_BLACK);
-    tft.setCursor(12, 65); tft.print("Open a .BMP file from File Manager.");
-    return;
-  }
-  File f = SD.open(selectedFile, FILE_READ);
-  if (!f) { tft.setCursor(12, 65); tft.print("FILE OPEN ERROR"); return; }
-  uint8_t header[54];
-  if (f.read(header, 54) != 54 || header[0] != 'B' || header[1] != 'M') {
-    f.close(); tft.setCursor(12, 65); tft.print("INVALID BMP"); return;
-  }
-  uint32_t offset = *(uint32_t*)&header[10];
-  int32_t w = *(int32_t*)&header[18];
-  int32_t h = *(int32_t*)&header[22];
-  uint16_t depth = *(uint16_t*)&header[28];
-  uint32_t compression = *(uint32_t*)&header[30];
-  if (w <= 0 || h == 0 || depth != 24 || compression != 0 || w > 1600 || abs(h) > 1600) {
-    f.close(); tft.setCursor(12, 65); tft.print("BMP NEEDS 24-BIT UNCOMPRESSED"); return;
-  }
-  int32_t rows = abs(h);
-  int32_t drawW = min((int32_t)300, w);
-  int32_t drawH = min((int32_t)180, rows);
-  int32_t x0 = (320 - drawW) / 2;
-  int32_t y0 = 45 + (180 - drawH) / 2;
-  uint32_t rowBytes = (w * 3 + 3) & ~3;
-  uint8_t pixel[3];
-  for (int32_t y = 0; y < drawH; y++) {
-    int32_t sourceY = (rows > drawH) ? (int64_t)y * rows / drawH : y;
-    int32_t fileY = h > 0 ? rows - 1 - sourceY : sourceY;
-    for (int32_t x = 0; x < drawW; x++) {
-      int32_t sourceX = (w > drawW) ? (int64_t)x * w / drawW : x;
-      f.seek(offset + (uint32_t)fileY * rowBytes + (uint32_t)sourceX * 3);
-      if (f.read(pixel, 3) != 3) break;
-      uint16_t color = tft.color565(pixel[2], pixel[1], pixel[0]);
-      tft.drawPixel(x0 + x, y0 + y, color);
-    }
-  }
-  f.close();
-}
-
-void drawAquarium(bool ambient) {
-  screenNow = ambient ? SCREEN_AMBIENT : SCREEN_AQUARIUM;
-  ambientActive = ambient;
-  tft.fillScreen(0x0008);
-  tft.fillRect(0, 35, 320, 205, 0x0010);
-  tft.drawFastHLine(0, 35, 320, CAROL_PURPLE);
-  if (!ambient) {
-    tft.setTextColor(CAROL_LILAC, 0x0008);
     tft.setTextSize(1);
-    tft.setCursor(8, 10); tft.print("CAROL AQUARIUM");
-    tft.setCursor(270, 10); tft.print("BACK");
+    tft.setCursor(15, 75);
+    tft.print("EMPTY DIRECTORY");
+  } else if (fileManagerScrollOffset > 0 || fileManagerHasMoreEntries) {
+    tft.setTextColor(CAROL_LILAC, TFT_BLACK);
+    tft.setTextSize(1);
+    tft.setCursor(190, 222);
+    tft.print("SWIPE TO SCROLL");
   }
-  for (int x = 0; x < 320; x += 32) {
-    tft.drawFastVLine(x, 38, 200, 0x0018);
-  }
-  for (int x = 0; x < 320; x += 18) {
-    tft.drawPixel(x, 224 + (x % 3), 0x7BEF);
-    tft.drawPixel(x + 5, 229, 0x7BEF);
-  }
-  for (int i = 0; i < 4; i++) {
-    fish[i].x = random(30, 290);
-    fish[i].y = random(70, 195);
-  }
-  lastAquariumFrame = 0;
-}
-void drawFish(const Fish &f) {
-  int x = (int)f.x, y = (int)f.y, s = f.size;
-  int dir = f.right ? 1 : -1;
-  tft.fillTriangle(x - dir * s, y, x - dir * (s + 6), y - 5, x - dir * (s + 6), y + 5, f.color);
-  tft.fillEllipse(x, y, s + 1, 5, f.color);
-  tft.fillCircle(x + dir * 3, y - 1, 1, TFT_WHITE);
-}
-void updateAquarium() {
-  if (millis() - lastAquariumFrame < 55) return;
-  lastAquariumFrame = millis();
-  // Small moving sprites are erased and redrawn; no framebuffer is allocated.
-  for (int i = 0; i < 4; i++) {
-    int oldX = (int)fish[i].x, oldY = (int)fish[i].y;
-    tft.fillRect(oldX - 15, oldY - 8, 31, 17, 0x0010);
-    fish[i].x += fish[i].right ? fish[i].speed : -fish[i].speed;
-    if (fish[i].x > 305) fish[i].right = false;
-    if (fish[i].x < 15) fish[i].right = true;
-    fish[i].y += sinf((millis() / 700.0f) + i) * 0.35f;
-    drawFish(fish[i]);
-  }
-  for (int i = 0; i < 7; i++) {
-    tft.drawPixel((int)bubbles[i].x, (int)bubbles[i].y, 0x0010);
-    bubbles[i].y -= bubbles[i].speed;
-    if (bubbles[i].y < 42) {
-      bubbles[i].y = 225;
-      bubbles[i].x = random(8, 312);
-    }
-    tft.drawCircle((int)bubbles[i].x, (int)bubbles[i].y, 2, 0x7DFF);
-  }
+
+  root.close();
 }
 
-void drawAmbientOverlay() {
-  // Minimal overlay only appears briefly after entering ambient mode.
-  tft.setTextColor(CAROL_LILAC, 0x0008);
-  tft.setTextSize(1);
-  tft.setCursor(8, 10); tft.print("AMBIENT MODE // TAP TO EXIT");
-}
-void startAmbient() {
-  aquariumWasAmbient = true;
-  drawAquarium(true);
-  drawAmbientOverlay();
-  lastActivity = millis();
-}
-void handleTouch() {
-  clickReleased = false;
-  isClick = false;
-  bool irq = digitalRead(TOUCH_IRQ) == LOW;
-  if (!irq) {
-    if (touchDown) {
-      clickReleased = true;
-      isClick = abs(touchNow.x - touchStart.x) < 13 && abs(touchNow.y - touchStart.y) < 13;
+void readTouch() {
+
+  touchJustPressed = false;
+  touchJustReleased = false;
+  touchIsClick = false;
+
+  // IRQ is active-low. Avoid remapping SPI when nobody is touching.
+  const bool irqPressed = digitalRead(TOUCH_IRQ) == LOW;
+  static int lastX = -1;
+  static int lastY = -1;
+
+  if (!irqPressed) {
+    if (touchWasPressed) {
+      Serial.println("TOUCH UP");
+      touchJustReleased = true;
+
+      int deltaX = touchCurrentPosition.x - touchStartPosition.x;
+      int deltaY = touchCurrentPosition.y - touchStartPosition.y;
+
+    if (abs(deltaX) <= 12 && abs(deltaY) <= 12) {
+      touchIsClick = true;
     }
-    touchDown = false;
+
+    if (touchIsClick) {
+      Serial.println("GESTURE: CLICK");
+    } else {
+      Serial.println("GESTURE: DRAG");
+    }
+
+      lastX = -1;
+      lastY = -1;
+    }
+
+    touchWasPressed = false;
     switchSPIToSD();
     return;
   }
+
   switchSPIToTouch();
-  if (touch.touched()) {
-    TS_Point raw = touch.getPoint();
-    touchNow = convertTouch(raw.x, raw.y);
-    if (!touchDown) touchStart = touchNow;
-    touchDown = true;
+  const bool pressed = touch.touched();
+
+  if (pressed) {
+    TS_Point point = touch.getPoint();
+    TouchPoint position = convertTouch(point.x, point.y);
+    touchCurrentPosition = position;
+
+    static unsigned long lastRawPrint = 0;
+
+    if (millis() - lastRawPrint >= 150) {
+      lastRawPrint = millis();
+
+      Serial.print("X: ");
+      Serial.print(point.x);
+      Serial.print(" | Y: ");
+      Serial.println(point.y);
+    }
+
+    Serial.print("RAW X: ");
+    Serial.print(point.x);
+
+    Serial.print(" | RAW Y: ");
+    Serial.println(point.y);
+
+    if (!touchWasPressed) {
+      lastX = point.x;
+      lastY = point.y;
+      touchStartPosition = position;
+
+      Serial.println("TOUCH DOWN");
+      touchJustPressed = true;
+    } 
+    else {
+      
+      int deltaX = position.x - touchStartPosition.x;
+      int deltaY = position.y - touchStartPosition.y;
+
+      if (abs(deltaX) >= 12 || abs(deltaY) >= 12) {
+        Serial.print("TOUCH MOVE | DX: ");
+        Serial.print(deltaX);
+        Serial.print(" | DY: ");
+        Serial.println(deltaY);
+      }
+
+      lastX = point.x;
+      lastY = point.y;
+    }
   }
+
+  touchWasPressed = pressed;
   switchSPIToSD();
 }
-void onActivity() {
-  lastActivity = millis();
-  if (screenNow == SCREEN_AMBIENT) {
-    ambientActive = false;
-    drawHome();
-  }
-}
-void handleClick() {
-  if (!clickReleased) return;
-  if (screenNow == SCREEN_AMBIENT) { onActivity(); return; }
-  onActivity();
-  Point p = touchNow;
-  if (screenNow == SCREEN_HOME) {
-    if (inside(p, appButton)) changeScreen(SCREEN_APPS);
-    else if (p.x < 48 && p.y > 50 && p.y < 90) changeScreen(SCREEN_FILES);
-    else if (p.x < 48 && p.y > 90 && p.y < 130) changeScreen(SCREEN_AQUARIUM);
-    else if (p.x < 48 && p.y > 130 && p.y < 170) changeScreen(SCREEN_SETTINGS);
-  } else if (screenNow == SCREEN_APPS) {
-    if (inside(p, backButton)) { drawHome(); return; }
-    if (p.y >= 45 && p.y < 115) {
-      if (p.x < 105) changeScreen(SCREEN_FILES);
-      else if (p.x < 210) changeScreen(SCREEN_SETTINGS);
-      else changeScreen(SCREEN_WIFI);
-    } else if (p.y >= 120 && p.y < 185) {
-      if (p.x < 105) changeScreen(SCREEN_SYSTEM);
-      else if (p.x < 210) changeScreen(SCREEN_TERMINAL);
-      else changeScreen(SCREEN_GALLERY);
-    } else if (p.y >= 185 && p.x > 90 && p.x < 220) changeScreen(SCREEN_AQUARIUM);
-  } else if (screenNow == SCREEN_FILES) {
-    if (inside(p, backButton)) { goBack(); return; }
-    int row = (p.y - 60) / 20;
-    if (row >= 0 && row < fileCount) enterSelectedEntry(row);
-  } else if (screenNow == SCREEN_SETTINGS) {
-    if (inside(p, backButton)) { goBack(); return; }
-    if (p.y >= 75 && p.y <= 120) {
-      brightness = p.x < 160 ? max(20, (int)brightness - 25) : min(255, (int)brightness + 25);
-      ledcWrite(0, brightness); saveSettings(); drawSettings();
-    } else if (p.y >= 165 && p.y <= 210) {
-      ambientSeconds = p.x < 110 ? 0 : (p.x < 210 ? 300 : 600);
-      saveSettings(); drawSettings();
-    }
-  } else if (screenNow == SCREEN_WIFI) {
-    if (inside(p, backButton)) { goBack(); return; }
-    if (p.y >= 100 && p.y <= 145 && p.x < 160) scanWiFi();
-    else if (p.y >= 100 && p.y <= 145 && p.x >= 160) {
-      WiFi.disconnect(true); WiFi.mode(WIFI_OFF); wifiCount = 0; drawWiFi();
-    } else if (p.y >= 150 && p.y < 215 && wifiCount) {
-      wifiSelected = constrain((p.y - 150) / 15, 0, min(3, wifiCount - 1));
-      Serial.printf("Selected Wi-Fi: %s. Connect with Serial command WIFI <ssid> <password>\n", wifiNames[wifiSelected].c_str());
-      drawWiFi();
-    }
-  } else if (screenNow == SCREEN_SYSTEM || screenNow == SCREEN_TERMINAL) {
-    if (inside(p, backButton)) goBack();
-  } else if (screenNow == SCREEN_GALLERY || screenNow == SCREEN_TEXT) {
-    if (inside(p, backButton)) goBack();
-  } else if (screenNow == SCREEN_AQUARIUM) {
-    if (inside(p, backButton)) goBack();
-  }
-}
-void handleSwipe() {
-  if (!clickReleased || isClick) return;
-  onActivity();
-  if (screenNow == SCREEN_FILES) {
-    int dy = touchNow.y - touchStart.y;
-    if (dy < -20 && scrollOffset < 24) scrollOffset += 4;
-    else if (dy > 20 && scrollOffset >= 4) scrollOffset -= 4;
-    drawFiles();
-  }
+
+
+/* ============================================================
+   CAROL-OS BETA — ADDITION 01: SYSTEM DIAGNOSTICS
+   Original firmware functions are preserved.
+   ============================================================ */
+
+void drawSystemDiagnostics() {
+  tft.fillScreen(TFT_BLACK);
+  tft.drawRect(2, 2, 316, 236, CAROL_PURPLE);
+  tft.fillRect(3, 3, 314, 32, CAROL_PURPLE);
+
+  tft.setTextColor(TFT_WHITE, CAROL_PURPLE);
+  tft.setTextSize(2);
+  tft.setCursor(10, 10);
+  tft.print("SYSTEM STATUS");
+
+  tft.setTextColor(CAROL_LILAC, TFT_BLACK);
+  tft.setTextSize(1);
+  tft.setCursor(15, 48);  tft.print("CHIP");
+  tft.setCursor(15, 75);  tft.print("CPU FREQUENCY");
+  tft.setCursor(15, 102); tft.print("FLASH");
+  tft.setCursor(15, 129); tft.print("FREE HEAP");
+  tft.setCursor(15, 156); tft.print("UPTIME");
+
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.setTextSize(2);
+  tft.setCursor(15, 61);
+  tft.print(ESP.getChipModel());
+
+  updateSystemDiagnostics();
+
+  tft.setTextColor(CAROL_LILAC, TFT_BLACK);
+  tft.setTextSize(1);
+  tft.setCursor(15, 205);
+  tft.print("LIVE HARDWARE TELEMETRY");
+
+  tft.setTextColor(TFT_WHITE, CAROL_PURPLE);
+  tft.setTextSize(2);
+  tft.setCursor(260, 10);
+  tft.print("BACK");
 }
 
-void setupLedc() {
-  // ESP32 Arduino core 3.x LEDC API. TFT backlight is active-high on this CYD.
-  ledcAttach(21, 5000, 8);
-  ledcWrite(21, brightness);
+void updateSystemDiagnostics() {
+  char value[32];
+
+  tft.fillRect(150, 75, 155, 16, TFT_BLACK);
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.setTextSize(1);
+  tft.setCursor(150, 75);
+  snprintf(value, sizeof(value), "%u MHz", (unsigned int)ESP.getCpuFreqMHz());
+  tft.print(value);
+
+  tft.fillRect(150, 102, 155, 16, TFT_BLACK);
+  tft.setCursor(150, 102);
+  snprintf(value, sizeof(value), "%u MB",
+           (unsigned int)(ESP.getFlashChipSize() / (1024UL * 1024UL)));
+  tft.print(value);
+
+  tft.fillRect(150, 129, 155, 16, TFT_BLACK);
+  tft.setCursor(150, 129);
+  snprintf(value, sizeof(value), "%u KB",
+           (unsigned int)(ESP.getFreeHeap() / 1024UL));
+  tft.print(value);
+
+  const unsigned long seconds = millis() / 1000UL;
+  const unsigned int hours = seconds / 3600UL;
+  const unsigned int minutes = (seconds % 3600UL) / 60UL;
+  const unsigned int secs = seconds % 60UL;
+
+  tft.fillRect(150, 156, 155, 16, TFT_BLACK);
+  tft.setCursor(150, 156);
+  snprintf(value, sizeof(value), "%02u:%02u:%02u", hours, minutes, secs);
+  tft.print(value);
 }
-void serialTask() {
-  static String input;
-  while (Serial.available()) {
-    char c = (char)Serial.read();
-    if (c == '\n' || c == '\r') {
-      if (input.length()) { terminalCommand(input); input = ""; }
-    } else if (input.length() < 160) input += c;
+
+void handleSystemTouch() {
+  if (!touchJustReleased || !touchIsClick) return;
+
+  if (isInsideHitbox(touchCurrentPosition, systemBackButton)) {
+    appGridOpen = false;
+    changeScreen(SCREEN_HOME);
   }
 }
 
 void loop() {
-  handleTouch();
-  if (clickReleased) {
-    if (isClick) handleClick();
-    else handleSwipe();
-  }
-  serialTask();
+  readTouch();
 
-  if (screenNow == SCREEN_HOME && millis() - lastClock >= 1000) {
-    lastClock = millis();
+  // Cada tela recebe somente os toques que pertencem a ela.
+  if (currentScreen == SCREEN_FILE_MANAGER) {
+    handleFileManagerTouch();
+  } else if (currentScreen == SCREEN_HOME ||
+             currentScreen == SCREEN_APP_GRID) {
+    handleHomeTouch();
+  } else if (currentScreen == SCREEN_SYSTEM) {
+    handleSystemTouch();
+  }
+
+  static unsigned long lastSystemUpdate = 0;
+  if (currentScreen == SCREEN_SYSTEM &&
+      millis() - lastSystemUpdate >= 1000) {
+    lastSystemUpdate = millis();
+    updateSystemDiagnostics();
+  }
+
+  static unsigned long lastHomeClockUpdate = 0;
+
+  if (currentScreen == SCREEN_HOME &&
+      millis() - lastHomeClockUpdate >= 1000) {
+    lastHomeClockUpdate = millis();
     drawHomeClock();
-    tft.fillRect(65, 170, 210, 25, TFT_BLACK);
-    tft.setTextColor(CAROL_WHITE, TFT_BLACK);
-    tft.setTextSize(2); tft.setCursor(70, 170);
-    tft.printf("%u KB FREE", ESP.getFreeHeap() / 1024);
   }
-  if (screenNow == SCREEN_SYSTEM && millis() - lastSystemRefresh >= 2000) {
-    lastSystemRefresh = millis(); drawSystem();
-  }
-  if ((screenNow == SCREEN_AQUARIUM || screenNow == SCREEN_AMBIENT) && ambientActive || screenNow == SCREEN_AQUARIUM) {
-    updateAquarium();
-  }
-  if (screenNow != SCREEN_AMBIENT && ambientSeconds && millis() - lastActivity >= (unsigned long)ambientSeconds * 1000UL) {
-    startAmbient();
-  }
-  delay(8);
+
+  delay(20);
 }
