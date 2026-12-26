@@ -70,6 +70,12 @@ Hitbox wifiButton        = {221, 55, 72, 60};
 Hitbox systemButton      = {57, 128, 72, 60};
 Hitbox terminalButton    = {139, 128, 72, 60};
 Hitbox galleryButton     = {221, 128, 72, 60};
+Hitbox fileManagerBackButton = {250, 0, 65, 35};
+
+const int MAX_VISIBLE_FOLDERS = 8;
+Hitbox folderHitboxes[MAX_VISIBLE_FOLDERS];
+char folderNames[MAX_VISIBLE_FOLDERS][64];
+int visibleFolderCount = 0;
 
 TouchPoint touchStartPosition;
 TouchPoint touchCurrentPosition;
@@ -100,6 +106,7 @@ void drawGalleryIcon(int x, int y);
 void drawSystemIcon(int x, int y);
 void selectApp(int app);
 void handleHomeTouch();
+void handleFileManagerTouch();
 void switchSPIToSD();
 void switchSPIToTouch();
 void readTouch();
@@ -321,10 +328,23 @@ void enterDirectory(const char* folderName) {
 }
 
 void goBackDirectory() {
+  // Na raiz do Carol-OS, BACK retorna à Home.
+  if (strcmp(currentPath, "/CarolOS") == 0) {
+    appGridOpen = false;
+    changeScreen(SCREEN_HOME);
+    return;
+  }
+
   char* lastSlash = strrchr(currentPath, '/');
 
   if (lastSlash != nullptr && lastSlash != currentPath) {
     *lastSlash = '\0';
+
+    // Nunca permite subir acima da pasta principal do sistema.
+    if (strncmp(currentPath, "/CarolOS", 8) != 0) {
+      strcpy(currentPath, "/CarolOS");
+    }
+
     drawFileManager();
   }
 }
@@ -727,7 +747,26 @@ void handleHomeTouch() {
   }
 }
 
+void handleFileManagerTouch() {
+  if (!touchIsClick || !touchJustReleased) {
+    return;
+  }
+
+  if (isInsideHitbox(touchCurrentPosition, fileManagerBackButton)) {
+    goBackDirectory();
+    return;
+  }
+
+  for (int i = 0; i < visibleFolderCount; i++) {
+    if (isInsideHitbox(touchCurrentPosition, folderHitboxes[i])) {
+      enterDirectory(folderNames[i]);
+      return;
+    }
+  }
+}
+
 void drawFileManager() {
+  visibleFolderCount = 0;
   tft.fillScreen(TFT_BLACK);
 
   tft.fillRect(0, 0, 320, 35, TFT_PURPLE);
@@ -735,6 +774,10 @@ void drawFileManager() {
   tft.setTextSize(2);
   tft.setCursor(10, 10);
   tft.print("FILE MANAGER");
+
+  // Botao de retorno
+  tft.setCursor(260, 10);
+  tft.print("BACK");
 
   tft.setTextColor(TFT_WHITE, TFT_BLACK);
   tft.setTextSize(1);
@@ -757,17 +800,36 @@ void drawFileManager() {
 
   while (file && y <= 215) {
     const bool directory = file.isDirectory();
+    const char* entryName = file.name();
+    const char* displayName = strrchr(entryName, '/');
+
+    // Algumas implementacoes retornam o caminho completo.
+    // Para navegar, guardamos somente o nome da pasta.
+    if (displayName != nullptr) {
+      displayName++;
+    } else {
+      displayName = entryName;
+    }
 
     tft.setCursor(15, y);
     if (directory) {
       tft.setTextColor(TFT_PURPLE, TFT_BLACK);
       tft.print("[DIR] ");
+
+      if (visibleFolderCount < MAX_VISIBLE_FOLDERS) {
+        snprintf(folderNames[visibleFolderCount],
+                 sizeof(folderNames[visibleFolderCount]),
+                 "%s", displayName);
+
+        folderHitboxes[visibleFolderCount] = {5, y, 310, 18};
+        visibleFolderCount++;
+      }
     } else {
       tft.setTextColor(TFT_WHITE, TFT_BLACK);
       tft.print("[FILE] ");
     }
 
-    tft.println(file.name());
+    tft.println(displayName);
     file.close();
     file = root.openNextFile();
     y += 20;
@@ -885,9 +947,14 @@ void loop() {
 
   delay(20);
 
+  if (currentScreen == SCREEN_FILE_MANAGER) {
+    handleFileManagerTouch();
+  }
+
   static unsigned long lastHomeClockUpdate = 0;
 
-  if (!appGridOpen && millis() - lastHomeClockUpdate >= 1000) {
+  if (currentScreen == SCREEN_HOME &&
+      millis() - lastHomeClockUpdate >= 1000) {
     lastHomeClockUpdate = millis();
     drawHomeClock();
   }
