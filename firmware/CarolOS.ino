@@ -661,39 +661,46 @@ void drawSystemIcon(int x, int y) {
 }
 
 void drawCatMascot(int x, int y) {
-  // Sprite 28x24: cabeca grande, tronco completo e patas bem definidas.
-  // '.' transparente e '#' pelo. Cada pixel do sprite ocupa 2x2 na tela.
+  // Sprite 32x32 em escala 2x: cabeca grande, pescoco, tronco e patas.
+  // '.' transparente e '#' pelo preto.
   const char* catSprite[] = {
-    "........####.....####.......",
-    ".......######...######......",
-    "......#################.....",
-    ".....###################....",
-    "....#####################...",
-    "...######################...",
-    "...######################...",
-    "...######################...",
-    "....####################....",
-    ".....##################.....",
-    "......################......",
-    ".......###############......",
-    ".......###############......",
-    ".......################.....",
-    ".......################.....",
-    "......#################.....",
-    "......#################.....",
-    ".....##################.....",
-    ".....##################.....",
-    ".....##################.....",
-    ".....##################.....",
-    ".....######.....#######.....",
-    "....#######.....#######.....",
-    "....#######.....#######....."
+    "..........####....####..........",
+    ".........######..######.........",
+    "........################........",
+    ".......##################.......",
+    "......####################......",
+    ".....######################.....",
+    "....########################....",
+    "....########################....",
+    "...##########################...",
+    "...##########################...",
+    "...##########################...",
+    "...##########################...",
+    "...##########################...",
+    "....########################....",
+    "....########################....",
+    ".....######################.....",
+    "......####################......",
+    "........################........",
+    "........################........",
+    "........################........",
+    "......####################......",
+    ".....######################.....",
+    "....########################....",
+    "....########################....",
+    "....########################....",
+    ".....######################.....",
+    "......####################......",
+    "......####################......",
+    "......#######......#######......",
+    "......#######......#######......",
+    ".....########......########.....",
+    ".....########......########....."
   };
 
-  const int spriteWidth = 28;
-  const int spriteHeight = 24;
+  const int spriteWidth = 32;
+  const int spriteHeight = 32;
   const int pixelSize = 2;
-
   const uint16_t fur = 0x18E3;
   const uint16_t furLight = 0x39E7;
 
@@ -707,38 +714,39 @@ void drawCatMascot(int x, int y) {
   }
 
   // Interior das orelhas.
-  tft.fillTriangle(x + 16, y + 5, x + 22, y + 5,
-                   x + 19, y + 14, CAROL_LILAC);
-  tft.fillTriangle(x + 37, y + 5, x + 43, y + 5,
-                   x + 40, y + 14, CAROL_LILAC);
+  tft.fillTriangle(x + 15, y + 4, x + 25, y + 4,
+                   x + 20, y + 17, CAROL_LILAC);
+  tft.fillTriangle(x + 39, y + 4, x + 49, y + 4,
+                   x + 44, y + 17, CAROL_LILAC);
 
-  // Olhos lilás com brilho.
-  tft.fillRect(x + 13, y + 21, 6, 8, CAROL_LILAC);
-  tft.fillRect(x + 35, y + 21, 6, 8, CAROL_LILAC);
-  tft.drawPixel(x + 14, y + 22, TFT_WHITE);
-  tft.drawPixel(x + 36, y + 22, TFT_WHITE);
+  // Rosto centralizado na cabeca, acima do pescoco.
+  tft.fillRoundRect(x + 17, y + 22, 8, 11, 2, CAROL_LILAC);
+  tft.fillRoundRect(x + 39, y + 22, 8, 11, 2, CAROL_LILAC);
+  tft.drawPixel(x + 19, y + 24, TFT_WHITE);
+  tft.drawPixel(x + 41, y + 24, TFT_WHITE);
 
   // Focinho e boca.
-  tft.fillTriangle(x + 24, y + 31, x + 30, y + 31,
-                   x + 27, y + 35, furLight);
-  tft.drawFastVLine(x + 27, y + 35, 3, furLight);
-  tft.drawFastHLine(x + 23, y + 38, 4, furLight);
-  tft.drawFastHLine(x + 27, y + 38, 4, furLight);
+  tft.fillTriangle(x + 28, y + 35, x + 36, y + 35,
+                   x + 32, y + 40, furLight);
+  tft.drawFastVLine(x + 32, y + 40, 4, furLight);
+  tft.drawFastHLine(x + 27, y + 44, 5, furLight);
+  tft.drawFastHLine(x + 32, y + 44, 5, furLight);
 
-  // Peito e contorno das patas para separar melhor o corpo da cabeça.
-  tft.drawFastVLine(x + 27, y + 42, 5, furLight);
-  tft.drawFastHLine(x + 12, y + 45, 9, furLight);
-  tft.drawFastHLine(x + 34, y + 45, 9, furLight);
+  // Peito e patas dianteiras.
+  tft.drawFastVLine(x + 32, y + 49, 10, furLight);
+  tft.drawFastHLine(x + 13, y + 57, 16, furLight);
+  tft.drawFastHLine(x + 35, y + 57, 16, furLight);
+  tft.drawFastHLine(x + 12, y + 62, 17, furLight);
+  tft.drawFastHLine(x + 35, y + 62, 17, furLight);
 
-  // Cauda mais grossa, com curva e ponta arredondada.
-  tft.drawLine(x + 44, y + 39, x + 49, y + 35, fur);
-  tft.drawLine(x + 44, y + 40, x + 49, y + 36, fur);
-  tft.drawLine(x + 48, y + 35, x + 51, y + 29, fur);
-  tft.drawLine(x + 49, y + 35, x + 52, y + 29, fur);
-  tft.drawLine(x + 51, y + 29, x + 50, y + 23, fur);
-  tft.drawLine(x + 52, y + 29, x + 51, y + 23, fur);
-  tft.drawPixel(x + 50, y + 23, furLight);
-  tft.drawPixel(x + 51, y + 23, furLight);
+  // Cauda mais grossa e curvada.
+  tft.drawLine(x + 54, y + 53, x + 62, y + 47, fur);
+  tft.drawLine(x + 55, y + 55, x + 63, y + 49, fur);
+  tft.drawLine(x + 62, y + 48, x + 67, y + 39, fur);
+  tft.drawLine(x + 64, y + 49, x + 69, y + 40, fur);
+  tft.drawLine(x + 67, y + 40, x + 67, y + 30, fur);
+  tft.drawLine(x + 69, y + 40, x + 69, y + 30, fur);
+  tft.drawFastHLine(x + 67, y + 29, 3, furLight);
 }
 void selectApp(int app) {
   selectedApp = app;
