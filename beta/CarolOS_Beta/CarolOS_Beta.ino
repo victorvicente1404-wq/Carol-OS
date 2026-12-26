@@ -556,6 +556,28 @@ void drawTerminal() {
     tft.print(lines[i]);
   }
 }
+// Terminal-only parent navigation. Unlike the UI BACK action, this does not change screens.
+void goBackDirectory() {
+  if (strcmp(currentPath, "/CarolOS") == 0) {
+    Serial.println("Already at /CarolOS");
+    return;
+  }
+
+  char* slash = strrchr(currentPath, '/');
+  if (slash && slash != currentPath) {
+    *slash = '\\0';
+  } else {
+    strcpy(currentPath, "/CarolOS");
+  }
+
+  // Keep terminal navigation inside the Carol-OS folder.
+  if (strncmp(currentPath, "/CarolOS", 8) != 0) {
+    strcpy(currentPath, "/CarolOS");
+  }
+  scrollOffset = 0;
+  Serial.println(currentPath);
+}
+
 void terminalCommand(String command) {
   command.trim();
   String upper = command;
