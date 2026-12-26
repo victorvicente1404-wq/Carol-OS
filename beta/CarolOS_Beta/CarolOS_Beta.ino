@@ -473,7 +473,6 @@ void loadSettings() {
   brightness = constrain(f.parseInt(), 20, 255);
   ambientSeconds = constrain(f.parseInt(), 0, 3600);
   f.close();
-  ledcWrite(0, brightness);
 }
 
 void drawWiFi() {
@@ -525,7 +524,7 @@ void drawSystem() {
   tft.setCursor(12, 65); tft.printf("MIN FREE HEAP: %u KB", ESP.getMinFreeHeap() / 1024);
   tft.setCursor(12, 82); tft.printf("FLASH: %u MB", ESP.getFlashChipSize() / (1024 * 1024));
   tft.setCursor(12, 99); tft.printf("CPU: %u MHz", ESP.getCpuFreqMHz());
-  tft.setCursor(12, 116); tft.printf("CHIP: %s", ESP.getChipModel().c_str());
+  tft.setCursor(12, 116); tft.print("CHIP: "); tft.print(ESP.getChipModel());
   tft.setCursor(12, 133); tft.printf("UPTIME: %lu SEC", millis() / 1000UL);
   tft.setCursor(12, 150); tft.printf("SD: %s", sdReady ? "MOUNTED" : "ERROR");
   tft.setCursor(12, 167); tft.printf("WIFI: %s", WiFi.status() == WL_CONNECTED ? "CONNECTED" : "OFFLINE");
