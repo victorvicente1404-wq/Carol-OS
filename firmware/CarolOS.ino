@@ -3,7 +3,6 @@
 #include <TFT_eSPI.h>
 #include <XPT2046_Touchscreen.h>
 #include <WiFi.h>
-#include "esp32-hal-bt.h"
 #include <time.h>
 #include <string.h>
 
@@ -29,11 +28,14 @@ enum Screen {
   SCREEN_FILE_MANAGER,
   SCREEN_SETTINGS,
   SCREEN_WIFI,
-  SCREEN_CONNECTIVITY,
   SCREEN_SYSTEM,
   SCREEN_TERMINAL,
   SCREEN_GALLERY
 };
+
+// Configure these locally. Never commit real Wi-Fi credentials.
+const char* ssid = "";
+const char* password = "";
 
 const int SD_CS = 5;
 
@@ -69,12 +71,6 @@ Hitbox systemButton      = {57, 128, 72, 60};
 Hitbox terminalButton    = {139, 128, 72, 60};
 Hitbox galleryButton     = {221, 128, 72, 60};
 Hitbox fileManagerBackButton = {250, 0, 65, 35};
-Hitbox connectivityBackButton = {250, 0, 65, 35};
-Hitbox wifiToggleButton = {22, 145, 126, 48};
-Hitbox bluetoothToggleButton = {172, 145, 126, 48};
-
-bool wifiRadioEnabled = false;
-bool bluetoothRadioEnabled = false;
 
 const int MAX_VISIBLE_FOLDERS = 8;
 Hitbox folderHitboxes[MAX_VISIBLE_FOLDERS];
@@ -113,8 +109,6 @@ void drawSystemIcon(int x, int y);
 void selectApp(int app);
 void handleHomeTouch();
 void handleFileManagerTouch();
-void drawConnectivity();
-void handleConnectivityTouch();
 void switchSPIToSD();
 void switchSPIToTouch();
 void readTouch();
@@ -172,11 +166,36 @@ void setup() {
   tft.setCursor(20, 17);
   tft.println("CAROL-OS");
 
-  // Connectivity radios stay off at boot to save power and heap.
-  WiFi.mode(WIFI_OFF);
-  wifiRadioEnabled = false;
-  bluetoothRadioEnabled = false;
-  Serial.println("CONNECTIVITY: Wi-Fi OFF / Bluetooth OFF");
+  // Wi-Fi is optional; the firmware must still boot without it.
+  if (ssid[0] != '\0' && password[0] != '\0') {
+    WiFi.begin(ssid, password);
+    const unsigned long wifiStart = millis();
+
+    while (WiFi.status() != WL_CONNECTED &&
+           millis() - wifiStart < 15000) {
+      delay(500);
+      Serial.println("Connecting to Wi-Fi...");
+    }
+
+    if (WiFi.status() == WL_CONNECTED) {
+      Serial.println("WIFI CONNECTED");
+      Serial.println(WiFi.localIP());
+
+      configTime(-10800, 0, "pool.ntp.org");
+      struct tm timeInfo;
+
+      if (getLocalTime(&timeInfo, 5000)) {
+        Serial.println("TIME SYNC OK");
+      } else {
+        Serial.println("TIME SYNC FAILED");
+      }
+    } else {
+      Serial.println("WIFI TIMEOUT - continuing offline");
+      WiFi.disconnect(true);
+    }
+  } else {
+    Serial.println("Wi-Fi credentials not configured - offline mode");
+  }
 
   Serial.println("CAROL-OS HARDWARE DIAGNOSTICS");
   Serial.print("Free heap: ");
@@ -686,10 +705,6 @@ void changeScreen(Screen screen) {
       drawFileManager();
       break;
 
-    case SCREEN_CONNECTIVITY:
-      drawConnectivity();
-      break;
-
     default:
       break;
   }
@@ -723,8 +738,6 @@ void handleHomeTouch() {
     }
     else if (isInsideHitbox(touchCurrentPosition, wifiButton)) {
       selectApp(2);
-      appGridOpen = false;
-      changeScreen(SCREEN_CONNECTIVITY);
     }
     else if (isInsideHitbox(touchCurrentPosition, systemButton)) {
       selectApp(3);
@@ -735,104 +748,6 @@ void handleHomeTouch() {
     else if (isInsideHitbox(touchCurrentPosition, galleryButton)) {
       selectApp(5);
     }
-  }
-}
-
-void drawConnectivity() {
-  tft.fillScreen(TFT_BLACK);
-  tft.drawRect(2, 2, 316, 236, CAROL_PURPLE);
-  tft.setTextColor(TFT_WHITE, TFT_BLACK);
-  tft.setTextSize(2);
-  tft.setCursor(12, 11);
-  tft.print("CONNECTIVITY");
-  tft.setTextSize(1);
-  tft.setCursor(263, 14);
-  tft.print("BACK");
-
-  tft.drawRoundRect(12, 48, 140, 82, 6, CAROL_PURPLE);
-  tft.setTextColor(CAROL_LILAC, TFT_BLACK);
-  tft.setCursor(23, 60);
-  tft.print("WI-FI RADIO");
-  tft.setTextColor(wifiRadioEnabled ? TFT_GREEN : TFT_RED, TFT_BLACK);
-  tft.setCursor(23, 83);
-  tft.print(wifiRadioEnabled ? "ENABLED" : "DISABLED");
-  tft.setTextColor(TFT_WHITE, TFT_BLACK);
-  tft.setCursor(23, 105);
-  tft.print(wifiRadioEnabled && WiFi.status() == WL_CONNECTED ? "CONNECTED" :
-            (wifiRadioEnabled ? "NO NETWORK" : "POWER SAVED"));
-
-  tft.drawRoundRect(168, 48, 140, 82, 6, CAROL_PURPLE);
-  tft.setTextColor(CAROL_LILAC, TFT_BLACK);
-  tft.setCursor(179, 60);
-  tft.print("BLUETOOTH");
-  tft.setTextColor(bluetoothRadioEnabled ? TFT_GREEN : TFT_RED, TFT_BLACK);
-  tft.setCursor(179, 83);
-  tft.print(bluetoothRadioEnabled ? "CONTROLLER ON" : "DISABLED");
-  tft.setTextColor(TFT_WHITE, TFT_BLACK);
-  tft.setCursor(179, 105);
-  tft.print(bluetoothRadioEnabled ? "READY FOR BLE" : "POWER SAVED");
-
-  tft.drawRoundRect(wifiToggleButton.x, wifiToggleButton.y,
-                    wifiToggleButton.width, wifiToggleButton.height, 5,
-                    wifiRadioEnabled ? TFT_GREEN : CAROL_PURPLE);
-  tft.setTextColor(TFT_WHITE, TFT_BLACK);
-  tft.setCursor(48, 164);
-  tft.print(wifiRadioEnabled ? "TURN WI-FI OFF" : "TURN WI-FI ON");
-
-  tft.drawRoundRect(bluetoothToggleButton.x, bluetoothToggleButton.y,
-                    bluetoothToggleButton.width, bluetoothToggleButton.height, 5,
-                    bluetoothRadioEnabled ? TFT_GREEN : CAROL_PURPLE);
-  tft.setCursor(190, 164);
-  tft.print(bluetoothRadioEnabled ? "TURN BT OFF" : "TURN BT ON");
-
-  tft.setTextColor(CAROL_LILAC, TFT_BLACK);
-  tft.setCursor(20, 211);
-  tft.print("RADIOS START OFF TO PRESERVE RESOURCES");
-}
-
-void handleConnectivityTouch() {
-  if (!touchIsClick || !touchJustReleased) return;
-
-  if (isInsideHitbox(touchCurrentPosition, connectivityBackButton)) {
-    appGridOpen = true;
-    changeScreen(SCREEN_APP_GRID);
-    return;
-  }
-
-  if (isInsideHitbox(touchCurrentPosition, wifiToggleButton)) {
-    if (wifiRadioEnabled) {
-      WiFi.disconnect(true, true);
-      WiFi.mode(WIFI_OFF);
-      wifiRadioEnabled = false;
-      Serial.println("WIFI RADIO OFF");
-    } else {
-      WiFi.mode(WIFI_STA);
-      wifiRadioEnabled = true;
-      Serial.println("WIFI RADIO ON - NOT CONNECTED");
-    }
-    drawConnectivity();
-    return;
-  }
-
-  if (isInsideHitbox(touchCurrentPosition, bluetoothToggleButton)) {
-    if (bluetoothRadioEnabled) {
-      const bool stopped = btStop();
-      if (stopped) {
-        bluetoothRadioEnabled = false;
-        Serial.println("BLUETOOTH CONTROLLER OFF");
-      } else {
-        Serial.println("BLUETOOTH STOP FAILED");
-      }
-    } else {
-      const bool started = btStart();
-      if (started) {
-        bluetoothRadioEnabled = true;
-        Serial.println("BLUETOOTH CONTROLLER ON - BLE STACK NOT STARTED");
-      } else {
-        Serial.println("BLUETOOTH START FAILED");
-      }
-    }
-    drawConnectivity();
   }
 }
 
@@ -1062,8 +977,6 @@ void loop() {
   // Cada tela recebe somente os toques que pertencem a ela.
   if (currentScreen == SCREEN_FILE_MANAGER) {
     handleFileManagerTouch();
-  } else if (currentScreen == SCREEN_CONNECTIVITY) {
-    handleConnectivityTouch();
   } else if (currentScreen == SCREEN_HOME ||
              currentScreen == SCREEN_APP_GRID) {
     handleHomeTouch();
