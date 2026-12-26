@@ -71,7 +71,6 @@ Hitbox systemButton      = {57, 128, 72, 60};
 Hitbox terminalButton    = {139, 128, 72, 60};
 Hitbox galleryButton     = {221, 128, 72, 60};
 Hitbox fileManagerBackButton = {250, 0, 65, 35};
-Hitbox systemBackButton = {250, 0, 65, 35};
 
 const int MAX_VISIBLE_FOLDERS = 8;
 Hitbox folderHitboxes[MAX_VISIBLE_FOLDERS];
@@ -90,6 +89,25 @@ unsigned long lastClockUpdate = 0;
 TFT_eSPI tft = TFT_eSPI();
 
 TouchPoint convertTouch(int rawX, int rawY);
+
+enum { MAX_VISIBLE_FILES=8 };
+Hitbox systemBackButton={250,0,65,35}, moduleBackButton={250,0,65,35};
+Hitbox settingsMinusButton={55,82,55,42},settingsPlusButton={210,82,55,42},settingsAmbientButton={55,145,210,42};
+Hitbox wifiScanButton={15,45,115,30},wifiOffButton={190,45,115,30},ambientExitButton={245,5,68,28};
+Hitbox fileHitboxes[MAX_VISIBLE_FILES];
+char visibleFileNames[MAX_VISIBLE_FILES][64],selectedFilePath[128]="",selectedFileName[64]="";
+int visibleFileCount=0,ambientTimeoutSeconds=120,wifiNetworkCount=0,aquariumFrame=0;
+bool wifiScanDone=false,ambientActive=false;
+unsigned long lastUserActivity=0,lastAmbientFrame=0,lastTelemetryFrame=0;
+char serialCommandBuffer[96];uint8_t serialCommandLength=0;
+void drawSystemDiagnostics();void updateSystemDiagnostics();void handleSystemTouch();
+void drawSettings();void handleSettingsTouch();void loadCarolSettings();void saveCarolSettings();
+void drawWifiManager();void handleWifiTouch();void scanWifiNetworks();
+void drawTerminalInfo();void processSerialCommand(const char*);void handleBetaSerial();
+void drawTextViewer(const char*);void handleTextViewerTouch();void drawGallery();void handleGalleryTouch();
+void drawAquarium();void updateAquarium();void startAquarium();
+void drawBmp24(const char*);bool hasExtension(const char*,const char*);void noteUserActivity();
+
 
 void drawClock();
 void listDirectory(const char* path);
@@ -113,11 +131,6 @@ void handleFileManagerTouch();
 void switchSPIToSD();
 void switchSPIToTouch();
 void readTouch();
-
-// BETA ADDITION: system diagnostics.
-void drawSystemDiagnostics();
-void updateSystemDiagnostics();
-void handleSystemTouch();
 
 bool isInsideHitbox(TouchPoint point, Hitbox area);
 
@@ -227,6 +240,8 @@ void setup() {
 
     strcpy(currentPath, "/CarolOS");
     drawHome();
+    loadCarolSettings();
+    lastUserActivity=millis();
 
     // Initialize XPT2046 on its own pin mapping, then return VSPI to SD.
     pinMode(TOUCH_IRQ, INPUT);
@@ -235,6 +250,8 @@ void setup() {
     touch.setRotation(3);
     switchSPIToSD();
 
+    WiFi.mode(WIFI_OFF);
+    Serial.println("USB TERMINAL READY - type HELP");
     Serial.println("TOUCH CONTROLLER INITIALIZED");
     Serial.println("Tap the screen to print raw touch coordinates.");
   } else {
@@ -707,15 +724,14 @@ void changeScreen(Screen screen) {
       drawAppGrid();
       break;
 
-    case SCREEN_FILE_MANAGER:
-      drawFileManager();
-      break;
-
-    // BETA ADDITION
-    case SCREEN_SYSTEM:
-      drawSystemDiagnostics();
-      break;
-
+    case SCREEN_FILE_MANAGER: drawFileManager(); break;
+    case SCREEN_SETTINGS: drawSettings(); break;
+    case SCREEN_WIFI: drawWifiManager(); break;
+    case SCREEN_SYSTEM: drawSystemDiagnostics(); break;
+    case SCREEN_TERMINAL: drawTerminalInfo(); break;
+    case SCREEN_GALLERY: drawGallery(); break;
+    case SCREEN_AMBIENT: drawAquarium(); break;
+    case SCREEN_READER: drawTextViewer(selectedFilePath); break;
     default:
       break;
   }
@@ -745,150 +761,64 @@ void handleHomeTouch() {
     }
 
     else if (isInsideHitbox(touchCurrentPosition, settingsButton)) {
-      selectApp(1);
+      selectApp(1); appGridOpen=false; changeScreen(SCREEN_SETTINGS);
     }
     else if (isInsideHitbox(touchCurrentPosition, wifiButton)) {
-      selectApp(2);
+      selectApp(2); appGridOpen=false; changeScreen(SCREEN_WIFI);
     }
     else if (isInsideHitbox(touchCurrentPosition, systemButton)) {
-      selectApp(3);
-      appGridOpen = false;
-      changeScreen(SCREEN_SYSTEM);
+      selectApp(3); appGridOpen=false; changeScreen(SCREEN_SYSTEM);
     }
     else if (isInsideHitbox(touchCurrentPosition, terminalButton)) {
-      selectApp(4);
+      selectApp(4); appGridOpen=false; changeScreen(SCREEN_TERMINAL);
     }
     else if (isInsideHitbox(touchCurrentPosition, galleryButton)) {
-      selectApp(5);
+      selectApp(5); appGridOpen=false; changeScreen(SCREEN_GALLERY);
     }
   }
 }
 
+
 void handleFileManagerTouch() {
-  if (!touchJustReleased) {
+  if(!touchJustReleased)return;
+  if(!touchIsClick){
+    int dy=touchCurrentPosition.y-touchStartPosition.y;
+    if(dy<=-25&&fileManagerHasMoreEntries){fileManagerScrollOffset+=6;drawFileManager();}
+    else if(dy>=25&&fileManagerScrollOffset>0){fileManagerScrollOffset-=6;if(fileManagerScrollOffset<0)fileManagerScrollOffset=0;drawFileManager();}
     return;
   }
-
-  // Arrastar para cima/baixo percorre a lista sem abrir uma pasta.
-  if (!touchIsClick) {
-    const int swipeY = touchCurrentPosition.y - touchStartPosition.y;
-
-    if (swipeY <= -25 && fileManagerHasMoreEntries) {
-      fileManagerScrollOffset += 6;
-      drawFileManager();
-    } else if (swipeY >= 25 && fileManagerScrollOffset > 0) {
-      fileManagerScrollOffset -= 6;
-      if (fileManagerScrollOffset < 0) fileManagerScrollOffset = 0;
-      drawFileManager();
-    }
+  if(isInsideHitbox(touchCurrentPosition,fileManagerBackButton)){goBackDirectory();return;}
+  for(int i=0;i<visibleFolderCount;i++)if(isInsideHitbox(touchCurrentPosition,folderHitboxes[i])){enterDirectory(folderNames[i]);return;}
+  for(int i=0;i<visibleFileCount;i++)if(isInsideHitbox(touchCurrentPosition,fileHitboxes[i])){
+    snprintf(selectedFilePath,sizeof(selectedFilePath),"%s/%s",currentPath,visibleFileNames[i]);
+    snprintf(selectedFileName,sizeof(selectedFileName),"%s",visibleFileNames[i]);
+    if(hasExtension(selectedFileName,".bmp")){currentScreen=SCREEN_GALLERY;drawBmp24(selectedFilePath);}
+    else if(hasExtension(selectedFileName,".txt")||hasExtension(selectedFileName,".log")||hasExtension(selectedFileName,".csv")||hasExtension(selectedFileName,".ini")||hasExtension(selectedFileName,".cfg")){currentScreen=SCREEN_READER;drawTextViewer(selectedFilePath);}
+    else Serial.println("Unsupported file type.");
     return;
-  }
-
-  if (isInsideHitbox(touchCurrentPosition, fileManagerBackButton)) {
-    goBackDirectory();
-    return;
-  }
-
-  for (int i = 0; i < visibleFolderCount; i++) {
-    if (isInsideHitbox(touchCurrentPosition, folderHitboxes[i])) {
-      enterDirectory(folderNames[i]);
-      return;
-    }
   }
 }
 
 void drawFileManager() {
-  visibleFolderCount = 0;
-  tft.fillScreen(TFT_BLACK);
-
-  tft.fillRect(0, 0, 320, 35, TFT_PURPLE);
-  tft.setTextColor(TFT_WHITE, TFT_PURPLE);
-  tft.setTextSize(2);
-  tft.setCursor(10, 10);
-  tft.print("FILE MANAGER");
-
-  // Botao de retorno
-  tft.setCursor(260, 10);
-  tft.print("BACK");
-
-  tft.setTextColor(TFT_WHITE, TFT_BLACK);
-  tft.setTextSize(1);
-  tft.setCursor(10, 50);
-  tft.print(currentPath);
-
-  tft.drawRect(5, 5, 310, 230, TFT_PURPLE);
-
-  File root = SD.open(currentPath);
-  if (!root || !root.isDirectory()) {
-    tft.setTextColor(TFT_RED, TFT_BLACK);
-    tft.setCursor(15, 70);
-    tft.print("DIRECTORY ERROR");
-    if (root) root.close();
-    return;
-  }
-
-  File file = root.openNextFile();
-  int y = 65;
-  int entryCount = 0;
-  int visibleEntryCount = 0;
-  fileManagerHasMoreEntries = false;
-
-  while (file) {
-    const bool directory = file.isDirectory();
-    const char* entryName = file.name();
-    const char* displayName = strrchr(entryName, '/');
-
-    // Algumas implementacoes retornam o caminho completo.
-    if (displayName != nullptr) {
-      displayName++;
-    } else {
-      displayName = entryName;
+  visibleFolderCount=0;visibleFileCount=0;tft.fillScreen(TFT_BLACK);
+  tft.fillRect(0,0,320,35,TFT_PURPLE);tft.setTextColor(TFT_WHITE,TFT_PURPLE);tft.setTextSize(2);
+  tft.setCursor(10,10);tft.print("FILE MANAGER");tft.setCursor(260,10);tft.print("BACK");
+  tft.setTextColor(TFT_WHITE,TFT_BLACK);tft.setTextSize(1);tft.setCursor(10,50);tft.print(currentPath);tft.drawRect(5,5,310,230,TFT_PURPLE);
+  File root=SD.open(currentPath);if(!root||!root.isDirectory()){tft.setTextColor(TFT_RED,TFT_BLACK);tft.setCursor(15,70);tft.print("DIRECTORY ERROR");if(root)root.close();return;}
+  File file=root.openNextFile();int y=65,count=0,shown=0;fileManagerHasMoreEntries=false;
+  while(file){
+    bool dir=file.isDirectory();const char* n=file.name();const char* p=strrchr(n,'/');const char* name=p?p+1:n;
+    if(count>=fileManagerScrollOffset&&shown<8){
+      tft.setCursor(15,y);
+      if(dir){tft.setTextColor(TFT_PURPLE,TFT_BLACK);tft.print("[DIR] ");if(visibleFolderCount<MAX_VISIBLE_FOLDERS){snprintf(folderNames[visibleFolderCount],sizeof(folderNames[0]),"%s",name);folderHitboxes[visibleFolderCount]={5,y,310,18};visibleFolderCount++;}}
+      else {tft.setTextColor(TFT_WHITE,TFT_BLACK);tft.print("[FILE] ");if(visibleFileCount<MAX_VISIBLE_FILES){snprintf(visibleFileNames[visibleFileCount],sizeof(visibleFileNames[0]),"%s",name);fileHitboxes[visibleFileCount]={5,y,310,18};visibleFileCount++;}}
+      tft.println(name);y+=20;shown++;
     }
-
-    if (entryCount >= fileManagerScrollOffset && visibleEntryCount < 8) {
-      tft.setCursor(15, y);
-
-      if (directory) {
-        tft.setTextColor(TFT_PURPLE, TFT_BLACK);
-        tft.print("[DIR] ");
-
-        if (visibleFolderCount < MAX_VISIBLE_FOLDERS) {
-          snprintf(folderNames[visibleFolderCount],
-                   sizeof(folderNames[visibleFolderCount]),
-                   "%s", displayName);
-
-          folderHitboxes[visibleFolderCount] = {5, y, 310, 18};
-          visibleFolderCount++;
-        }
-      } else {
-        tft.setTextColor(TFT_WHITE, TFT_BLACK);
-        tft.print("[FILE] ");
-      }
-
-      tft.println(displayName);
-      y += 20;
-      visibleEntryCount++;
-    }
-
-    entryCount++;
-    file.close();
-    file = root.openNextFile();
+    count++;file.close();file=root.openNextFile();
   }
-
-  fileManagerHasMoreEntries = entryCount > fileManagerScrollOffset + 8;
-
-  if (entryCount == 0) {
-    tft.setTextColor(CAROL_LILAC, TFT_BLACK);
-    tft.setTextSize(1);
-    tft.setCursor(15, 75);
-    tft.print("EMPTY DIRECTORY");
-  } else if (fileManagerScrollOffset > 0 || fileManagerHasMoreEntries) {
-    tft.setTextColor(CAROL_LILAC, TFT_BLACK);
-    tft.setTextSize(1);
-    tft.setCursor(190, 222);
-    tft.print("SWIPE TO SCROLL");
-  }
-
+  fileManagerHasMoreEntries=count>fileManagerScrollOffset+8;
+  if(count==0){tft.setTextColor(CAROL_LILAC,TFT_BLACK);tft.setCursor(15,75);tft.print("EMPTY DIRECTORY");}
+  else if(fileManagerScrollOffset>0||fileManagerHasMoreEntries){tft.setTextColor(CAROL_LILAC,TFT_BLACK);tft.setCursor(190,222);tft.print("SWIPE TO SCROLL");}
   root.close();
 }
 
@@ -985,116 +915,48 @@ void readTouch() {
 }
 
 
-/* ============================================================
-   CAROL-OS BETA — ADDITION 01: SYSTEM DIAGNOSTICS
-   Original firmware functions are preserved.
-   ============================================================ */
-
-void drawSystemDiagnostics() {
-  tft.fillScreen(TFT_BLACK);
-  tft.drawRect(2, 2, 316, 236, CAROL_PURPLE);
-  tft.fillRect(3, 3, 314, 32, CAROL_PURPLE);
-
-  tft.setTextColor(TFT_WHITE, CAROL_PURPLE);
-  tft.setTextSize(2);
-  tft.setCursor(10, 10);
-  tft.print("SYSTEM STATUS");
-
-  tft.setTextColor(CAROL_LILAC, TFT_BLACK);
-  tft.setTextSize(1);
-  tft.setCursor(15, 48);  tft.print("CHIP");
-  tft.setCursor(15, 75);  tft.print("CPU FREQUENCY");
-  tft.setCursor(15, 102); tft.print("FLASH");
-  tft.setCursor(15, 129); tft.print("FREE HEAP");
-  tft.setCursor(15, 156); tft.print("UPTIME");
-
-  tft.setTextColor(TFT_WHITE, TFT_BLACK);
-  tft.setTextSize(2);
-  tft.setCursor(15, 61);
-  tft.print(ESP.getChipModel());
-
-  updateSystemDiagnostics();
-
-  tft.setTextColor(CAROL_LILAC, TFT_BLACK);
-  tft.setTextSize(1);
-  tft.setCursor(15, 205);
-  tft.print("LIVE HARDWARE TELEMETRY");
-
-  tft.setTextColor(TFT_WHITE, CAROL_PURPLE);
-  tft.setTextSize(2);
-  tft.setCursor(260, 10);
-  tft.print("BACK");
-}
-
-void updateSystemDiagnostics() {
-  char value[32];
-
-  tft.fillRect(150, 75, 155, 16, TFT_BLACK);
-  tft.setTextColor(TFT_WHITE, TFT_BLACK);
-  tft.setTextSize(1);
-  tft.setCursor(150, 75);
-  snprintf(value, sizeof(value), "%u MHz", (unsigned int)ESP.getCpuFreqMHz());
-  tft.print(value);
-
-  tft.fillRect(150, 102, 155, 16, TFT_BLACK);
-  tft.setCursor(150, 102);
-  snprintf(value, sizeof(value), "%u MB",
-           (unsigned int)(ESP.getFlashChipSize() / (1024UL * 1024UL)));
-  tft.print(value);
-
-  tft.fillRect(150, 129, 155, 16, TFT_BLACK);
-  tft.setCursor(150, 129);
-  snprintf(value, sizeof(value), "%u KB",
-           (unsigned int)(ESP.getFreeHeap() / 1024UL));
-  tft.print(value);
-
-  const unsigned long seconds = millis() / 1000UL;
-  const unsigned int hours = seconds / 3600UL;
-  const unsigned int minutes = (seconds % 3600UL) / 60UL;
-  const unsigned int secs = seconds % 60UL;
-
-  tft.fillRect(150, 156, 155, 16, TFT_BLACK);
-  tft.setCursor(150, 156);
-  snprintf(value, sizeof(value), "%02u:%02u:%02u", hours, minutes, secs);
-  tft.print(value);
-}
-
-void handleSystemTouch() {
-  if (!touchJustReleased || !touchIsClick) return;
-
-  if (isInsideHitbox(touchCurrentPosition, systemBackButton)) {
-    appGridOpen = false;
-    changeScreen(SCREEN_HOME);
-  }
-}
+/* BETA 02 FEATURE PACK — additive modules based on the original firmware */
+bool hasExtension(const char*n,const char*e){if(!n||!e)return false;size_t a=strlen(n),b=strlen(e);if(a<b)return false;for(size_t i=0;i<b;i++){char x=n[a-b+i],y=e[i];if(x>='A'&&x<='Z')x+=32;if(y>='A'&&y<='Z')y+=32;if(x!=y)return false;}return true;}
+void noteUserActivity(){lastUserActivity=millis();if(ambientActive){ambientActive=false;changeScreen(SCREEN_HOME);}}
+void loadCarolSettings(){File f=SD.open("/CarolOS/Data/settings.cfg",FILE_READ);if(!f)return;while(f.available()){String s=f.readStringUntil('\n');s.trim();if(s.startsWith("ambient_timeout=")){int v=s.substring(16).toInt();if(v>=30&&v<=1800)ambientTimeoutSeconds=v;}}f.close();}
+void saveCarolSettings(){File f=SD.open("/CarolOS/Data/settings.cfg",FILE_WRITE);if(f){f.print("ambient_timeout=");f.println(ambientTimeoutSeconds);f.close();}}
+void drawSettings(){tft.fillScreen(TFT_BLACK);tft.drawRect(2,2,316,236,CAROL_PURPLE);tft.fillRect(3,3,314,32,CAROL_PURPLE);tft.setTextColor(TFT_WHITE,CAROL_PURPLE);tft.setTextSize(2);tft.setCursor(10,10);tft.print("SETTINGS");tft.setCursor(260,10);tft.print("BACK");tft.setTextColor(CAROL_LILAC,TFT_BLACK);tft.setTextSize(1);tft.setCursor(18,55);tft.print("AMBIENT MODE DELAY");tft.drawRoundRect(55,82,55,42,5,CAROL_PURPLE);tft.drawRoundRect(210,82,55,42,5,CAROL_PURPLE);tft.setTextColor(TFT_WHITE,TFT_BLACK);tft.setTextSize(2);tft.setCursor(75,94);tft.print("-");tft.setCursor(230,94);tft.print("+");tft.setCursor(125,94);tft.print(ambientTimeoutSeconds/60);tft.print(" MIN");tft.drawRoundRect(55,145,210,42,5,CAROL_PURPLE);tft.setTextColor(CAROL_LILAC,TFT_BLACK);tft.setCursor(77,159);tft.print("START AQUARIUM");tft.setTextSize(1);tft.setCursor(18,210);tft.print("CONFIGURATION SAVED TO SD");}
+void handleSettingsTouch(){if(!touchJustReleased||!touchIsClick)return;if(isInsideHitbox(touchCurrentPosition,moduleBackButton)){changeScreen(SCREEN_HOME);return;}if(isInsideHitbox(touchCurrentPosition,settingsMinusButton)){if(ambientTimeoutSeconds>60)ambientTimeoutSeconds-=60;saveCarolSettings();drawSettings();}else if(isInsideHitbox(touchCurrentPosition,settingsPlusButton)){if(ambientTimeoutSeconds<1800)ambientTimeoutSeconds+=60;saveCarolSettings();drawSettings();}else if(isInsideHitbox(touchCurrentPosition,settingsAmbientButton))startAquarium();}
+void drawWifiManager(){tft.fillScreen(TFT_BLACK);tft.drawRect(2,2,316,236,CAROL_PURPLE);tft.fillRect(3,3,314,32,CAROL_PURPLE);tft.setTextColor(TFT_WHITE,CAROL_PURPLE);tft.setTextSize(2);tft.setCursor(10,10);tft.print("WI-FI MANAGER");tft.setCursor(260,10);tft.print("BACK");tft.drawRoundRect(15,45,115,30,4,CAROL_PURPLE);tft.drawRoundRect(190,45,115,30,4,CAROL_PURPLE);tft.setTextSize(1);tft.setTextColor(CAROL_LILAC,TFT_BLACK);tft.setCursor(38,56);tft.print("SCAN NETWORKS");tft.setCursor(220,56);tft.print("DISABLE");tft.setCursor(15,91);if(WiFi.status()==WL_CONNECTED){tft.setTextColor(TFT_GREEN,TFT_BLACK);tft.print("CONNECTED ");tft.print(WiFi.localIP());}else{tft.setTextColor(CAROL_LILAC,TFT_BLACK);tft.print("RADIO OFF / NOT CONNECTED");}if(wifiScanDone){int n=wifiNetworkCount<6?wifiNetworkCount:6;for(int i=0;i<n;i++){tft.setCursor(15,115+i*17);tft.setTextColor(TFT_WHITE,TFT_BLACK);tft.print(i+1);tft.print(". ");tft.print(WiFi.SSID(i));tft.print(" ");tft.print(WiFi.RSSI(i));tft.print("dBm");}if(!wifiNetworkCount){tft.setCursor(15,120);tft.print("NO NETWORKS FOUND");}}else{tft.setCursor(15,130);tft.print("Radio activates only when scanning.");}}
+void scanWifiNetworks(){tft.fillRect(8,82,304,145,TFT_BLACK);tft.setTextColor(CAROL_LILAC,TFT_BLACK);tft.setCursor(15,105);tft.print("SCANNING...");WiFi.mode(WIFI_STA);wifiNetworkCount=WiFi.scanNetworks(false,true);wifiScanDone=true;drawWifiManager();WiFi.scanDelete();WiFi.mode(WIFI_OFF);}
+void handleWifiTouch(){if(!touchJustReleased||!touchIsClick)return;if(isInsideHitbox(touchCurrentPosition,moduleBackButton)){changeScreen(SCREEN_HOME);return;}if(isInsideHitbox(touchCurrentPosition,wifiScanButton)){scanWifiNetworks();return;}if(isInsideHitbox(touchCurrentPosition,wifiOffButton)){WiFi.disconnect(true);WiFi.mode(WIFI_OFF);wifiScanDone=false;drawWifiManager();}}
+void drawTerminalInfo(){tft.fillScreen(TFT_BLACK);tft.drawRect(2,2,316,236,CAROL_PURPLE);tft.fillRect(3,3,314,32,CAROL_PURPLE);tft.setTextColor(TFT_WHITE,CAROL_PURPLE);tft.setTextSize(2);tft.setCursor(10,10);tft.print("USB TERMINAL");tft.setCursor(260,10);tft.print("BACK");tft.setTextColor(CAROL_LILAC,TFT_BLACK);tft.setTextSize(1);tft.setCursor(15,55);tft.print("USB SERIAL // 115200 BAUD");tft.setCursor(15,78);tft.print("Type HELP in Serial Monitor.");tft.setCursor(15,110);tft.print("help  status  ls  cat /path");tft.setCursor(15,130);tft.print("wifi  ambient  reboot");tft.setCursor(15,190);tft.print("Carol-OS command console,");tft.setCursor(15,205);tft.print("not a Linux shell.");}
+void processSerialCommand(const char*cmd){if(!strcmp(cmd,"help"))Serial.println("help | status | ls | cat /path | wifi | ambient | reboot");else if(!strcmp(cmd,"status"))Serial.printf("Heap %u | CPU %u MHz | uptime %lu s\n",ESP.getFreeHeap(),ESP.getCpuFreqMHz(),millis()/1000UL);else if(!strcmp(cmd,"ls"))listDirectory(currentPath);else if(!strncmp(cmd,"cat ",4)){File f=SD.open(cmd+4,FILE_READ);if(!f){Serial.println("FILE NOT FOUND");return;}while(f.available())Serial.write(f.read());Serial.println();f.close();}else if(!strcmp(cmd,"wifi")){WiFi.mode(WIFI_STA);int n=WiFi.scanNetworks();for(int i=0;i<n;i++)Serial.printf("%d %s %d dBm\n",i+1,WiFi.SSID(i).c_str(),WiFi.RSSI(i));WiFi.scanDelete();WiFi.mode(WIFI_OFF);}else if(!strcmp(cmd,"ambient"))Serial.println("Use SETTINGS > START AQUARIUM.");else if(!strcmp(cmd,"reboot")){Serial.println("Restarting");delay(100);ESP.restart();}else if(cmd[0])Serial.println("Unknown command; type HELP.");}
+void handleBetaSerial(){while(Serial.available()){char ch=Serial.read();if(ch=='\r')continue;if(ch=='\n'){serialCommandBuffer[serialCommandLength]=0;processSerialCommand(serialCommandBuffer);serialCommandLength=0;}else if(serialCommandLength<sizeof(serialCommandBuffer)-1)serialCommandBuffer[serialCommandLength++]=ch;}}
+void drawTextViewer(const char*path){tft.fillScreen(TFT_BLACK);tft.drawRect(2,2,316,236,CAROL_PURPLE);tft.fillRect(3,3,314,32,CAROL_PURPLE);tft.setTextColor(TFT_WHITE,CAROL_PURPLE);tft.setTextSize(1);tft.setCursor(8,14);tft.print(selectedFileName);tft.setCursor(275,14);tft.print("BACK");File f=SD.open(path,FILE_READ);if(!f){tft.setTextColor(TFT_RED,TFT_BLACK);tft.setCursor(12,55);tft.print("FILE OPEN ERROR");return;}tft.setTextColor(CAROL_LILAC,TFT_BLACK);int y=48,len=0;char line[48];while(f.available()&&y<225){char ch=f.read();if(ch=='\r')continue;if(ch=='\n'||len>=46){line[len]=0;tft.setCursor(10,y);tft.print(line);y+=17;len=0;}else if(ch>=32)line[len++]=ch;}if(len&&y<225){line[len]=0;tft.setCursor(10,y);tft.print(line);}f.close();}
+void handleTextViewerTouch(){if(touchJustReleased&&touchIsClick&&isInsideHitbox(touchCurrentPosition,moduleBackButton))changeScreen(SCREEN_FILE_MANAGER);}
+uint16_t bmpRead16(File&f){uint16_t v=f.read();v|=(uint16_t)f.read()<<8;return v;}
+uint32_t bmpRead32(File&f){uint32_t v=f.read();v|=(uint32_t)f.read()<<8;v|=(uint32_t)f.read()<<16;v|=(uint32_t)f.read()<<24;return v;}
+void drawBmp24(const char*path){File f=SD.open(path,FILE_READ);if(!f){Serial.println("BMP OPEN ERROR");return;}if(bmpRead16(f)!=0x4D42){f.close();Serial.println("NOT BMP");return;}bmpRead32(f);bmpRead32(f);uint32_t off=bmpRead32(f),hdr=bmpRead32(f);int32_t w=(int32_t)bmpRead32(f),h=(int32_t)bmpRead32(f);uint16_t planes=bmpRead16(f),bits=bmpRead16(f);uint32_t comp=bmpRead32(f);if(hdr<40||w<=0||h==0||w>320||abs(h)>240||planes!=1||bits!=24||comp!=0){f.close();tft.fillScreen(TFT_BLACK);tft.setTextColor(TFT_RED,TFT_BLACK);tft.setCursor(10,100);tft.print("24-BIT BMP / MAX 320x240");return;}bool top=h<0;if(h<0)h=-h;uint32_t stride=(w*3+3)&~3;static uint16_t row[320];tft.fillScreen(TFT_BLACK);for(int y=0;y<h;y++){int sy=top?y:h-1-y;if(!f.seek(off+(uint32_t)sy*stride))break;for(int x=0;x<w;x++){uint8_t b=f.read(),g=f.read(),r=f.read();row[x]=tft.color565(r,g,b);}for(uint32_t p=w*3;p<stride;p++)f.read();tft.pushImage((320-w)/2,y+(240-h)/2,w,1,row);}f.close();tft.drawRect(2,2,316,236,CAROL_PURPLE);tft.fillRect(245,3,72,24,CAROL_PURPLE);tft.setTextColor(TFT_WHITE,CAROL_PURPLE);tft.setTextSize(1);tft.setCursor(258,11);tft.print("BACK");}
+void drawGallery(){tft.fillScreen(TFT_BLACK);tft.drawRect(2,2,316,236,CAROL_PURPLE);tft.fillRect(3,3,314,32,CAROL_PURPLE);tft.setTextColor(TFT_WHITE,CAROL_PURPLE);tft.setTextSize(2);tft.setCursor(10,10);tft.print("GALLERY / BMP");tft.setCursor(260,10);tft.print("BACK");tft.setTextColor(CAROL_LILAC,TFT_BLACK);tft.setTextSize(1);tft.setCursor(15,55);tft.print("Tap BMP files in File Manager.");tft.setCursor(15,78);tft.print("24-bit uncompressed BMP supported.");tft.setCursor(15,96);tft.print("Maximum dimensions: 320 x 240.");tft.setCursor(15,145);tft.print("Store images in /CarolOS/Assets");}
+void handleGalleryTouch(){if(touchJustReleased&&touchIsClick&&isInsideHitbox(touchCurrentPosition,moduleBackButton))changeScreen(SCREEN_HOME);}
+void drawAquarium(){tft.fillScreen(TFT_BLACK);tft.drawRect(2,2,316,236,CAROL_PURPLE);tft.fillRect(3,3,314,22,0x100A);tft.setTextColor(CAROL_LILAC,0x100A);tft.setTextSize(1);tft.setCursor(10,10);tft.print("CAROL AQUARIUM");tft.setCursor(260,10);tft.print("EXIT");tft.drawFastHLine(5,220,310,0x3DDF);tft.drawFastHLine(5,224,310,0x3DDF);for(int i=0;i<6;i++){int x=(i*53+aquariumFrame*2)%300+10,y=50+((i*31+aquariumFrame*3)%150);tft.drawCircle(x,y,2+(i%2),CAROL_LILAC);}tft.fillEllipse(145,125,22,10,CAROL_PURPLE);tft.fillCircle(132,123,3,CAROL_LILAC);tft.fillCircle(158,123,3,CAROL_LILAC);tft.drawFastHLine(130,135,30,CAROL_LILAC);}
+void startAquarium(){ambientActive=true;currentScreen=SCREEN_AMBIENT;lastAmbientFrame=0;drawAquarium();}
+void updateAquarium(){if(touchJustReleased&&touchIsClick&&isInsideHitbox(touchCurrentPosition,ambientExitButton)){ambientActive=false;changeScreen(SCREEN_HOME);return;}if(millis()-lastAmbientFrame>=180){lastAmbientFrame=millis();aquariumFrame++;if(aquariumFrame%5==0)drawAquarium();}}
+void drawSystemDiagnostics(){tft.fillScreen(TFT_BLACK);tft.drawRect(2,2,316,236,CAROL_PURPLE);tft.fillRect(3,3,314,32,CAROL_PURPLE);tft.setTextColor(TFT_WHITE,CAROL_PURPLE);tft.setTextSize(2);tft.setCursor(10,10);tft.print("SYSTEM STATUS");tft.setCursor(260,10);tft.print("BACK");tft.setTextColor(CAROL_LILAC,TFT_BLACK);tft.setTextSize(1);tft.setCursor(15,48);tft.print("CHIP");tft.setCursor(15,75);tft.print("CPU FREQUENCY");tft.setCursor(15,102);tft.print("FLASH");tft.setCursor(15,129);tft.print("FREE HEAP");tft.setCursor(15,156);tft.print("UPTIME");tft.setTextColor(TFT_WHITE,TFT_BLACK);tft.setTextSize(2);tft.setCursor(15,61);tft.print(ESP.getChipModel());updateSystemDiagnostics();tft.setTextColor(CAROL_LILAC,TFT_BLACK);tft.setTextSize(1);tft.setCursor(15,205);tft.print("LIVE HARDWARE TELEMETRY");}
+void updateSystemDiagnostics(){char v[32];tft.setTextColor(TFT_WHITE,TFT_BLACK);tft.setTextSize(1);tft.fillRect(150,75,155,16,TFT_BLACK);tft.setCursor(150,75);snprintf(v,sizeof(v),"%u MHz",(unsigned)ESP.getCpuFreqMHz());tft.print(v);tft.fillRect(150,102,155,16,TFT_BLACK);tft.setCursor(150,102);snprintf(v,sizeof(v),"%u MB",(unsigned)(ESP.getFlashChipSize()/1048576UL));tft.print(v);tft.fillRect(150,129,155,16,TFT_BLACK);tft.setCursor(150,129);snprintf(v,sizeof(v),"%u KB",(unsigned)(ESP.getFreeHeap()/1024UL));tft.print(v);unsigned long s=millis()/1000UL;tft.fillRect(150,156,155,16,TFT_BLACK);tft.setCursor(150,156);snprintf(v,sizeof(v),"%02lu:%02lu:%02lu",s/3600UL,(s/60UL)%60UL,s%60UL);tft.print(v);}
+void handleSystemTouch(){if(touchJustReleased&&touchIsClick&&isInsideHitbox(touchCurrentPosition,systemBackButton))changeScreen(SCREEN_HOME);}
 
 void loop() {
   readTouch();
-
-  // Cada tela recebe somente os toques que pertencem a ela.
-  if (currentScreen == SCREEN_FILE_MANAGER) {
-    handleFileManagerTouch();
-  } else if (currentScreen == SCREEN_HOME ||
-             currentScreen == SCREEN_APP_GRID) {
-    handleHomeTouch();
-  } else if (currentScreen == SCREEN_SYSTEM) {
-    handleSystemTouch();
-  }
-
-  static unsigned long lastSystemUpdate = 0;
-  if (currentScreen == SCREEN_SYSTEM &&
-      millis() - lastSystemUpdate >= 1000) {
-    lastSystemUpdate = millis();
-    updateSystemDiagnostics();
-  }
-
-  static unsigned long lastHomeClockUpdate = 0;
-
-  if (currentScreen == SCREEN_HOME &&
-      millis() - lastHomeClockUpdate >= 1000) {
-    lastHomeClockUpdate = millis();
-    drawHomeClock();
-  }
-
+  if(touchJustReleased)noteUserActivity();
+  handleBetaSerial();
+  if(currentScreen==SCREEN_FILE_MANAGER)handleFileManagerTouch();
+  else if(currentScreen==SCREEN_HOME||currentScreen==SCREEN_APP_GRID)handleHomeTouch();
+  else if(currentScreen==SCREEN_SYSTEM)handleSystemTouch();
+  else if(currentScreen==SCREEN_SETTINGS)handleSettingsTouch();
+  else if(currentScreen==SCREEN_WIFI)handleWifiTouch();
+  else if(currentScreen==SCREEN_READER)handleTextViewerTouch();
+  else if(currentScreen==SCREEN_GALLERY)handleGalleryTouch();
+  else if(currentScreen==SCREEN_AMBIENT)updateAquarium();
+  if(currentScreen==SCREEN_SYSTEM&&millis()-lastTelemetryFrame>=1000){lastTelemetryFrame=millis();updateSystemDiagnostics();}
+  if(currentScreen==SCREEN_HOME&&ambientTimeoutSeconds>0&&millis()-lastUserActivity>=(unsigned long)ambientTimeoutSeconds*1000UL)startAquarium();
+  static unsigned long lastHomeClockUpdate=0;
+  if(currentScreen==SCREEN_HOME&&millis()-lastHomeClockUpdate>=1000){lastHomeClockUpdate=millis();drawHomeClock();}
   delay(20);
 }
