@@ -797,8 +797,10 @@ void drawFileManager() {
 
   File file = root.openNextFile();
   int y = 65;
+  int entryCount = 0;
 
   while (file && y <= 215) {
+    entryCount++;
     const bool directory = file.isDirectory();
     const char* entryName = file.name();
     const char* displayName = strrchr(entryName, '/');
@@ -837,6 +839,13 @@ void drawFileManager() {
 
   if (file) {
     file.close();
+  }
+
+  if (entryCount == 0) {
+    tft.setTextColor(CAROL_LILAC, TFT_BLACK);
+    tft.setTextSize(1);
+    tft.setCursor(15, 75);
+    tft.print("EMPTY DIRECTORY");
   }
 
   root.close();
