@@ -177,7 +177,7 @@ void createSystemFolders() {
   SD.mkdir("/CarolOS/Media/Videos");
   SD.mkdir("/CarolOS/Media/Aquariums");
   SD.mkdir("/CarolOS/Media/Playlists");
-  loadSettingsAfterSD();
+
 }
 
 void setup() {
@@ -188,12 +188,15 @@ void setup() {
   tft.invertDisplay(true);
   tft.fillScreen(TFT_BLACK);
   drawBoot();
+  setupLedc();
 
   pinMode(TOUCH_IRQ, INPUT);
   switchSPIToSD();
   sdReady = SD.begin(SD_CS, sharedSPI);
   if (sdReady) {
     createSystemFolders();
+    loadSettings();
+    ledcWrite(21, brightness);
     Serial.println("SD: OK");
   } else {
     Serial.println("SD: ERROR - booting with limited functions");
@@ -735,6 +738,7 @@ void onActivity() {
 }
 void handleClick() {
   if (!clickReleased) return;
+  if (screenNow == SCREEN_AMBIENT) { onActivity(); return; }
   onActivity();
   Point p = touchNow;
   if (screenNow == SCREEN_HOME) {
@@ -786,6 +790,7 @@ void handleClick() {
 }
 void handleSwipe() {
   if (!clickReleased || isClick) return;
+  onActivity();
   if (screenNow == SCREEN_FILES) {
     int dy = touchNow.y - touchStart.y;
     if (dy < -20 && scrollOffset < 24) scrollOffset += 4;
@@ -798,10 +803,6 @@ void setupLedc() {
   // ESP32 Arduino core 3.x LEDC API. TFT backlight is active-high on this CYD.
   ledcAttach(21, 5000, 8);
   ledcWrite(21, brightness);
-}
-void loadSettingsAfterSD() {
-  loadSettings();
-  setupLedc();
 }
 void serialTask() {
   static String input;
