@@ -6,6 +6,23 @@
 #include <time.h>
 #include <string.h>
 
+#define CAROL_BG       0x0841
+#define TFT_BLACK    0x2105
+#define CAROL_PURPLE   0x781F
+#define CAROL_LILAC    0xC5BF
+
+struct TouchPoint {
+  int x;
+  int y;
+};
+
+struct Hitbox {
+  int x;
+  int y;
+  int width;
+  int height;
+};
+
 // Configure these locally. Never commit real Wi-Fi credentials.
 const char* ssid = "";
 const char* password = "";
@@ -27,18 +44,34 @@ XPT2046_Touchscreen touch(TOUCH_CS, TOUCH_IRQ);
 char currentPath[64] = "/CarolOS";
 bool fileManagerOpen = true;
 bool touchWasPressed = false;
+bool touchJustPressed = false;
+bool touchJustReleased = false;
+bool touchIsClick = false;
+
+TouchPoint touchStartPosition;
+TouchPoint touchCurrentPosition;
+
+
+
 unsigned long lastClockUpdate = 0;
 
 TFT_eSPI tft = TFT_eSPI();
+
+TouchPoint convertTouch(int rawX, int rawY);
 
 void drawClock();
 void listDirectory(const char* path);
 void enterDirectory(const char* folderName);
 void goBackDirectory();
 void drawFileManager();
+void drawHomeClock();
+void drawBootScreen();
+void drawHome();
 void switchSPIToSD();
 void switchSPIToTouch();
 void readTouch();
+
+bool isInsideHitbox(TouchPoint point, Hitbox area);
 
 void switchSPIToSD() {
   sharedSPI.end();
@@ -50,6 +83,30 @@ void switchSPIToTouch() {
   sharedSPI.begin(TOUCH_SCK, TOUCH_MISO, TOUCH_MOSI, TOUCH_CS);
 }
 
+TouchPoint convertTouch(int rawX, int rawY) {
+  TouchPoint point;
+
+  point.x = map(rawX, 281, 3859, 0, 319);
+  point.y = map(rawY, 386, 3645, 0, 239);
+
+  point.x = constrain(point.x, 0, 319);
+  point.y = constrain(point.y, 0, 239);
+
+  return point;
+}
+
+bool isInsideHitbox(TouchPoint point, Hitbox area) {
+
+  if (point.x >= area.x &&
+      point.x <= area.x + area.width &&
+      point.y >= area.y &&
+      point.y <= area.y + area.height) {
+    return true;
+  }
+
+  return false;
+}
+
 void setup() {
   Serial.begin(115200);
   delay(200);
@@ -58,6 +115,7 @@ void setup() {
   tft.invertDisplay(true);
   tft.setRotation(3);
   tft.fillScreen(TFT_BLACK);
+  drawBootScreen();
 
   tft.drawRect(5, 5, 310, 230, TFT_PURPLE);
   tft.fillRect(10, 10, 300, 30, TFT_PURPLE);
@@ -120,7 +178,7 @@ void setup() {
     SD.mkdir("/CarolOS/Data");
 
     strcpy(currentPath, "/CarolOS");
-    drawFileManager();
+    drawHome();
 
     // Initialize XPT2046 on its own pin mapping, then return VSPI to SD.
     pinMode(TOUCH_IRQ, INPUT);
@@ -154,6 +212,29 @@ void drawClock() {
   tft.setTextColor(TFT_WHITE, TFT_BLACK);
   tft.setTextSize(4);
   tft.setCursor(30, 85);
+  tft.print(clockText);
+}
+
+void drawHomeClock() {
+  struct tm timeInfo;
+
+  if (!getLocalTime(&timeInfo, 10)) {
+    return;
+  }
+
+  char clockText[9];
+
+  snprintf(clockText, sizeof(clockText),
+           "%02d:%02d:%02d",
+           timeInfo.tm_hour,
+           timeInfo.tm_min,
+           timeInfo.tm_sec);
+          
+
+
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.setTextSize(4);
+  tft.setCursor(70, 82);
   tft.print(clockText);
 }
 
@@ -215,6 +296,120 @@ void goBackDirectory() {
   }
 }
 
+void drawBootScreen() {
+
+  tft.fillScreen(TFT_BLACK);
+
+  // Moldura externa
+  tft.drawRect(5, 5, 310, 230, TFT_PURPLE);
+
+  // Linhas decorativas superiores
+  tft.drawFastHLine(20, 35, 60, TFT_PURPLE);
+  tft.drawFastHLine(240, 35, 60, TFT_PURPLE);
+
+  // Pequenos indicadores
+  tft.fillCircle(25, 20, 3, TFT_PURPLE);
+  tft.fillCircle(35, 20, 3, TFT_BLACK);
+  tft.fillCircle(45, 20, 3, TFT_BLACK);
+
+  // Nome principal
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.setTextSize(3);
+
+  tft.setCursor(25, 90);
+  tft.print("CAROL-OS");
+
+  // Subtítulo
+  tft.setTextColor(TFT_PURPLE, TFT_BLACK);
+  tft.setTextSize(1);
+
+  tft.setCursor(91, 125);
+  tft.print("SYSTEM INITIALIZING");
+
+  // Barra de progresso vazia
+  tft.drawRect(40, 175, 240, 8, TFT_PURPLE);
+
+  // Rodapé
+  tft.setTextColor(TFT_BLACK, TFT_BLACK);
+  tft.setCursor(40, 200);
+  tft.print("CAROL SYSTEMS // ESP32");
+
+}
+
+void drawHome() {
+  tft.fillScreen(TFT_BLACK);
+
+  // Borda principal
+  tft.drawRect(2, 2, 316, 236, CAROL_PURPLE);
+
+  // Barra lateral
+  tft.fillRect(3, 3, 43, 234, TFT_BLACK);
+
+  // Divisor da barra lateral
+  tft.drawFastVLine(46, 3, 234, CAROL_PURPLE);
+
+  // Botão de aplicativos
+  tft.drawRect(10, 12, 28, 28, CAROL_PURPLE);
+
+  tft.drawFastHLine(16, 21, 16, TFT_WHITE);
+  tft.drawFastHLine(16, 27, 16, TFT_WHITE);
+  tft.drawFastHLine(16, 33, 16, TFT_WHITE);
+
+  // Atalhos de aplicativos recentes
+
+  tft.drawRect(10, 55, 28, 28, CAROL_PURPLE);
+  tft.drawRect(10, 95, 28, 28, CAROL_PURPLE);
+  tft.drawRect(10, 135, 28, 28, CAROL_PURPLE);
+
+  // Cabeçalho principal
+  tft.fillRect(47, 3, 270, 35, TFT_BLACK);
+
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.setTextSize(2);
+  tft.setCursor(57, 13);
+  tft.print("HOME");
+
+  // Indicador de sistema
+  tft.fillCircle(296, 20, 4, TFT_GREEN);
+
+  // Cabeçalho
+  tft.fillRect(3, 3, 314, 32, TFT_BLACK);
+
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.setTextSize(2);
+  tft.setCursor(12, 12);
+  tft.print("CAROL-OS");
+
+  // Widget de relógio
+  tft.fillRoundRect(57, 50, 245, 75, 8, TFT_BLACK);
+
+  tft.setTextColor(CAROL_PURPLE, TFT_BLACK);
+  tft.setTextSize(1);
+  tft.setCursor(70, 62);
+  tft.print("LOCAL TIME");
+
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.setTextSize(4);
+  tft.setCursor(70, 82);
+
+  // Widget de sistema
+  tft.fillRoundRect(57, 137, 245, 75, 8, TFT_BLACK);
+
+  tft.setTextColor(CAROL_PURPLE, TFT_BLACK);
+  tft.setTextSize(1);
+  tft.setCursor(70, 148);
+  tft.print("SYSTEM MEMORY");
+
+  uint32_t freeRAM = ESP.getFreeHeap();
+
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.setTextSize(2);
+  tft.setCursor(70, 170);
+  tft.print(freeRAM / 1024);
+  tft.print(" KB FREE");
+
+}
+
 void drawFileManager() {
   tft.fillScreen(TFT_BLACK);
 
@@ -269,26 +464,91 @@ void drawFileManager() {
 }
 
 void readTouch() {
+
+  touchJustPressed = false;
+  touchJustReleased = false;
+  touchIsClick = false;
+
   // IRQ is active-low. Avoid remapping SPI when nobody is touching.
   const bool irqPressed = digitalRead(TOUCH_IRQ) == LOW;
+  static int lastX = -1;
+  static int lastY = -1;
 
   if (!irqPressed) {
+    if (touchWasPressed) {
+      Serial.println("TOUCH UP");
+      touchJustReleased = true;
+
+      int deltaX = touchCurrentPosition.x - touchStartPosition.x;
+      int deltaY = touchCurrentPosition.y - touchStartPosition.y;
+
+    if (abs(deltaX) <= 12 && abs(deltaY) <= 12) {
+      touchIsClick = true;
+    }
+
+    if (touchIsClick) {
+      Serial.println("GESTURE: CLICK");
+    } else {
+      Serial.println("GESTURE: DRAG");
+    }
+
+      lastX = -1;
+      lastY = -1;
+    }
+
     touchWasPressed = false;
+    switchSPIToSD();
     return;
   }
 
   switchSPIToTouch();
   const bool pressed = touch.touched();
 
-  if (pressed && !touchWasPressed) {
+  if (pressed) {
     TS_Point point = touch.getPoint();
+    TouchPoint position = convertTouch(point.x, point.y);
+    touchCurrentPosition = position;
 
-    Serial.print("TOUCH X: ");
+    static unsigned long lastRawPrint = 0;
+
+    if (millis() - lastRawPrint >= 150) {
+      lastRawPrint = millis();
+
+      Serial.print("X: ");
+      Serial.print(point.x);
+      Serial.print(" | Y: ");
+      Serial.println(point.y);
+    }
+
+    Serial.print("RAW X: ");
     Serial.print(point.x);
-    Serial.print(" | Y: ");
-    Serial.print(point.y);
-    Serial.print(" | Z: ");
-    Serial.println(point.z);
+
+    Serial.print(" | RAW Y: ");
+    Serial.println(point.y);
+
+    if (!touchWasPressed) {
+      lastX = point.x;
+      lastY = point.y;
+      touchStartPosition = position;
+
+      Serial.println("TOUCH DOWN");
+      touchJustPressed = true;
+    } 
+    else {
+      
+      int deltaX = position.x - touchStartPosition.x;
+      int deltaY = position.y - touchStartPosition.y;
+
+      if (abs(deltaX) >= 12 || abs(deltaY) >= 12) {
+        Serial.print("TOUCH MOVE | DX: ");
+        Serial.print(deltaX);
+        Serial.print(" | DY: ");
+        Serial.println(deltaY);
+      }
+
+      lastX = point.x;
+      lastY = point.y;
+    }
   }
 
   touchWasPressed = pressed;
@@ -305,4 +565,11 @@ void loop() {
   }
 
   delay(20);
+
+  static unsigned long lastHomeClockUpdate = 0;
+
+  if (millis() - lastHomeClockUpdate >= 1000) {
+    lastHomeClockUpdate = millis();
+    drawHomeClock();
+  }
 }
