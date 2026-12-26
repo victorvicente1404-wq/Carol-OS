@@ -456,6 +456,7 @@ void drawHome() {
   tft.setCursor(70, 170);
   tft.print(freeRAM / 1024);
   tft.print(" KB FREE");
+  drawCatMascot(258, 153);
 
 }
 
@@ -657,6 +658,70 @@ void drawSystemIcon(int x, int y) {
   tft.fillCircle(x + 36, y + 12, 2, CAROL_LILAC);
   tft.fillCircle(x + 12, y + 36, 2, CAROL_LILAC);
   tft.fillCircle(x + 36, y + 36, 2, CAROL_LILAC);
+}
+
+void drawCatMascot(int x, int y) {
+  const char* catSprite[] = {
+    "....##........##..",
+    "...####......####.",
+    "..######....######",
+    ".################.",
+    "##################",
+    "###..########..###",
+    "###..########..###",
+    "##################",
+    ".################.",
+    "..##############..",
+    ".....########.....",
+    ".....########.....",
+    ".....########.....",
+    "....##########....",
+    "...############...",
+    "..##############..",
+    "..##############..",
+    "..##############..",
+    "..###..####..###..",
+    "..###..####..###.."
+  };
+
+  const int pixelSize = 2;
+  const int spriteHeight = 20;
+  const int spriteWidth = 18;
+
+  const uint16_t fur = 0x2104;
+  const uint16_t highlight = 0x4208;
+
+  // Corpo da personagem
+  for (int row = 0; row < spriteHeight; row++) {
+    for (int col = 0; col < spriteWidth; col++) {
+      if (catSprite[row][col] == '#') {
+        tft.fillRect(
+          x + col * pixelSize,
+          y + row * pixelSize,
+          pixelSize,
+          pixelSize,
+          fur
+        );
+      }
+    }
+  }
+
+  // Detalhes internos das orelhas
+  tft.fillRect(x + 8, y + 6, 4, 6, CAROL_LILAC);
+  tft.fillRect(x + 26, y + 6, 4, 6, CAROL_LILAC);
+
+  // Olhos lilás
+  tft.fillRect(x + 10, y + 18, 4, 6, CAROL_LILAC);
+  tft.fillRect(x + 24, y + 18, 4, 6, CAROL_LILAC);
+
+  // Pequeno brilho nos olhos
+  tft.drawPixel(x + 10, y + 18, TFT_WHITE);
+  tft.drawPixel(x + 24, y + 18, TFT_WHITE);
+
+  // Cauda
+  tft.fillRect(x + 32, y + 30, 4, 4, highlight);
+  tft.fillRect(x + 34, y + 26, 4, 4, fur);
+  tft.fillRect(x + 36, y + 22, 4, 4, fur);
 }
 
 void selectApp(int app) {
