@@ -76,6 +76,8 @@ const int MAX_VISIBLE_FOLDERS = 8;
 Hitbox folderHitboxes[MAX_VISIBLE_FOLDERS];
 char folderNames[MAX_VISIBLE_FOLDERS][64];
 int visibleFolderCount = 0;
+int fileManagerScrollOffset = 0;
+bool fileManagerHasMoreEntries = false;
 
 TouchPoint touchStartPosition;
 TouchPoint touchCurrentPosition;
@@ -324,6 +326,7 @@ void enterDirectory(const char* folderName) {
 
   candidate.close();
   strcpy(currentPath, nextPath);
+  fileManagerScrollOffset = 0;
   drawFileManager();
 }
 
@@ -345,6 +348,7 @@ void goBackDirectory() {
       strcpy(currentPath, "/CarolOS");
     }
 
+    fileManagerScrollOffset = 0;
     drawFileManager();
   }
 }
@@ -748,7 +752,22 @@ void handleHomeTouch() {
 }
 
 void handleFileManagerTouch() {
-  if (!touchIsClick || !touchJustReleased) {
+  if (!touchJustReleased) {
+    return;
+  }
+
+  // Arrastar para cima/baixo percorre a lista sem abrir uma pasta.
+  if (!touchIsClick) {
+    const int swipeY = touchCurrentPosition.y - touchStartPosition.y;
+
+    if (swipeY <= -25 && fileManagerHasMoreEntries) {
+      fileManagerScrollOffset += 6;
+      drawFileManager();
+    } else if (swipeY >= 25 && fileManagerScrollOffset > 0) {
+      fileManagerScrollOffset -= 6;
+      if (fileManagerScrollOffset < 0) fileManagerScrollOffset = 0;
+      drawFileManager();
+    }
     return;
   }
 
@@ -798,54 +817,63 @@ void drawFileManager() {
   File file = root.openNextFile();
   int y = 65;
   int entryCount = 0;
+  int visibleEntryCount = 0;
+  fileManagerHasMoreEntries = false;
 
-  while (file && y <= 215) {
-    entryCount++;
+  while (file) {
     const bool directory = file.isDirectory();
     const char* entryName = file.name();
     const char* displayName = strrchr(entryName, '/');
 
     // Algumas implementacoes retornam o caminho completo.
-    // Para navegar, guardamos somente o nome da pasta.
     if (displayName != nullptr) {
       displayName++;
     } else {
       displayName = entryName;
     }
 
-    tft.setCursor(15, y);
-    if (directory) {
-      tft.setTextColor(TFT_PURPLE, TFT_BLACK);
-      tft.print("[DIR] ");
+    if (entryCount >= fileManagerScrollOffset && visibleEntryCount < 8) {
+      tft.setCursor(15, y);
 
-      if (visibleFolderCount < MAX_VISIBLE_FOLDERS) {
-        snprintf(folderNames[visibleFolderCount],
-                 sizeof(folderNames[visibleFolderCount]),
-                 "%s", displayName);
+      if (directory) {
+        tft.setTextColor(TFT_PURPLE, TFT_BLACK);
+        tft.print("[DIR] ");
 
-        folderHitboxes[visibleFolderCount] = {5, y, 310, 18};
-        visibleFolderCount++;
+        if (visibleFolderCount < MAX_VISIBLE_FOLDERS) {
+          snprintf(folderNames[visibleFolderCount],
+                   sizeof(folderNames[visibleFolderCount]),
+                   "%s", displayName);
+
+          folderHitboxes[visibleFolderCount] = {5, y, 310, 18};
+          visibleFolderCount++;
+        }
+      } else {
+        tft.setTextColor(TFT_WHITE, TFT_BLACK);
+        tft.print("[FILE] ");
       }
-    } else {
-      tft.setTextColor(TFT_WHITE, TFT_BLACK);
-      tft.print("[FILE] ");
+
+      tft.println(displayName);
+      y += 20;
+      visibleEntryCount++;
     }
 
-    tft.println(displayName);
+    entryCount++;
     file.close();
     file = root.openNextFile();
-    y += 20;
   }
 
-  if (file) {
-    file.close();
-  }
+  fileManagerHasMoreEntries = entryCount > fileManagerScrollOffset + 8;
 
   if (entryCount == 0) {
     tft.setTextColor(CAROL_LILAC, TFT_BLACK);
     tft.setTextSize(1);
     tft.setCursor(15, 75);
     tft.print("EMPTY DIRECTORY");
+  } else if (fileManagerScrollOffset > 0 || fileManagerHasMoreEntries) {
+    tft.setTextColor(CAROL_LILAC, TFT_BLACK);
+    tft.setTextSize(1);
+    tft.setCursor(190, 222);
+    tft.print("SWIPE TO SCROLL");
   }
 
   root.close();
