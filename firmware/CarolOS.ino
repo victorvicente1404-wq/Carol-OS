@@ -937,18 +937,12 @@ void readTouch() {
 void loop() {
   readTouch();
 
-  if (!fileManagerOpen &&
-      millis() - lastClockUpdate >= 1000) {
-    lastClockUpdate = millis();
-    drawClock();
-  }
-
-  handleHomeTouch();
-
-  delay(20);
-
+  // Cada tela recebe somente os toques que pertencem a ela.
   if (currentScreen == SCREEN_FILE_MANAGER) {
     handleFileManagerTouch();
+  } else if (currentScreen == SCREEN_HOME ||
+             currentScreen == SCREEN_APP_GRID) {
+    handleHomeTouch();
   }
 
   static unsigned long lastHomeClockUpdate = 0;
@@ -958,4 +952,6 @@ void loop() {
     lastHomeClockUpdate = millis();
     drawHomeClock();
   }
+
+  delay(20);
 }
