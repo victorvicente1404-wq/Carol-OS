@@ -1025,7 +1025,11 @@ void readTouch() {
       lastX = point.x;
       lastY = point.y;
     }
+
+    touchWasPressed = true;
   }
+}
+
 /* BETA 02 FEATURE PACK
    Additive modules. The stable firmware remains untouched.
 */
@@ -1699,8 +1703,6 @@ void handleSystemTouch() {
 // -----------------------------------------------------------------------------
 // End of beta feature pack
 // -----------------------------------------------------------------------------
-
-ition,systemBackButton))changeScreen(SCREEN_HOME);}
 
 void loop() {
   readTouch();
